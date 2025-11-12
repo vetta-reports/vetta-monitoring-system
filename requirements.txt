@@ -1,0 +1,65 @@
+Flask==2.3.0
+requests==2.31.0
+gunicorn==21.2.0
+```
+
+Save it.
+
+---
+
+## 🔐 **STEP 4: Add Secrets (3 minutes)**
+
+Click the **🔒 Lock icon** (Secrets) in left sidebar
+
+Add these 3 secrets:
+
+**Secret #1:**
+```
+Key: ACCESS_TOKEN
+Value: [Your Meta temporary token]
+```
+
+**Secret #2:**
+```
+Key: PHONE_NUMBER_ID  
+Value: [Your Meta phone number ID]
+```
+
+**Secret #3:**
+```
+Key: ADMIN_PHONE
+Value: [Your WhatsApp number with country code, e.g. 2348012345678]
+```
+
+**Secret #4 (Optional - Skip for now):**
+```
+Key: SHEET_WEBHOOK_URL
+Value: [Leave empty for now]
+```
+
+---
+
+## ▶️ **STEP 5: RUN IT! (1 minute)**
+
+1. Click the big green **"Run"** button
+2. Wait 10-20 seconds for packages to install
+3. Watch the console
+
+**You should see:**
+```
+============================================================
+🚀 VETTA WHATSAPP MONITORING SYSTEM
+============================================================
+📊 Businesses loaded: 0
+✅ WhatsApp API credentials configured
+✅ Admin notifications enabled: 234801234...
+✅ Google Sheets logging disabled
+============================================================
+📱 Available endpoints:
+   GET  /            - Landing page
+   GET  /onboard     - Business registration
+   GET  /status      - System health check
+   GET  /test        - Send test alert
+   GET  /run-daily   - Trigger daily reports
+   POST /webhook     - WhatsApp webhook
+============================================================

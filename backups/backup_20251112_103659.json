@@ -1,0 +1,24 @@
+{
+  "2348028950282": {
+    "business_name": "Ejide Int'l Co",
+    "owner_phone": "2349029054996",
+    "business_whatsapp": "2348028950282",
+    "staff_name": "Chuks_Customer",
+    "approved_accounts": [
+      "1234567890"
+    ],
+    "onboarded_date": "2025-11-12T00:38:45.977901",
+    "status": "active"
+  },
+  "2348062290415": {
+    "business_name": "Ejide Int'l Co",
+    "owner_phone": "2349029054996",
+    "business_whatsapp": "2348062290415",
+    "staff_name": "Chuks_Customer",
+    "approved_accounts": [
+      "7766889922"
+    ],
+    "onboarded_date": "2025-11-12T01:55:24.331730",
+    "status": "active"
+  }
+}
