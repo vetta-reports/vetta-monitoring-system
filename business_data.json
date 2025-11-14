@@ -1,35 +1,34 @@
 {
-  "17124850910": {
-    "business_name": "Ejide Int'l Co",
-    "owner_phone": "2347053367539",
-    "business_whatsapp": "17124850910",
-    "staff_name": "Larry_Sales line",
+  "2348028950282": {
+    "business_name": "Agri-Genius Consulting Nig. Ltd",
+    "owner_phone": "09029054996",
+    "owner_email": "toromadef@gmail.com",
+    "business_whatsapp": "2348028950282",
+    "staff_name": "Aduke_Sales Line",
     "approved_accounts": [
-      "UNION BANK - EJIDE INT. - 9023467815"
+      "UBA - AGRIGENIUS - 5679800061"
     ],
-    "onboarded_date": "2025-11-14T06:48:44.840583",
-    "status": "active"
-  },
-  "2347055635507": {
-    "business_name": "Test Business",
-    "owner_phone": "2347055635507",
-    "business_whatsapp": "2347055635507",
-    "staff_name": "Sales Team",
-    "approved_accounts": [
-      "UBA - TEST ACCOUNT - 1234567890"
-    ],
-    "onboarded_date": "2025-11-14T21:02:29.648207",
-    "status": "active"
-  },
-  "2348062290415": {
-    "business_name": "TeeSquared Ventures",
-    "owner_phone": "2349029054996",
-    "business_whatsapp": "2348062290415",
-    "staff_name": "Rhema_Sales line",
-    "approved_accounts": [
-      "UBA - TEE SQUARED - 1234567890"
-    ],
-    "onboarded_date": "2025-11-14T21:18:06.526529",
-    "status": "active"
+    "onboarded_date": "2025-11-14T21:55:49.439216",
+    "status": "active",
+    "report_settings": {
+      "channel": "whatsapp",
+      "email": "toromadef@gmail.com",
+      "auto_send": {
+        "daily": true,
+        "weekly": false,
+        "monthly": false
+      }
+    },
+    "subscription": {
+      "plan": "trial",
+      "status": "trial",
+      "started_at": "2025-11-14T21:55:49.439225",
+      "expiry_date": "2025-12-14"
+    },
+    "last_report_sent": {
+      "daily": null,
+      "weekly": null,
+      "monthly": null
+    }
   }
 }
