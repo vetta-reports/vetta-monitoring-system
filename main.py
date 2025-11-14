@@ -1,19 +1,12 @@
 import os, re, json, logging, requests
 from flask import Flask, request, jsonify, render_template_string
-from datetime import datetime, timedelta
+from datetime import datetime
 from collections import defaultdict
 from threading import Lock
 import shutil
-import smtplib
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.mime.base import MIMEBase
-from email import encoders
-import io
-import csv
 
 # -----------------------------------------------------------
-# 🔧 CONFIGURATION - VETTA V4.0 (COMPLETE SYSTEM)
+# 🔧 CONFIGURATION - VETTA V3.8 (FINAL FRAUD LOGIC FIX)
 # -----------------------------------------------------------
 app = Flask(__name__)
 
@@ -23,12 +16,6 @@ DIALOG_360_API_KEY = os.getenv("DIALOG_360_API_KEY")
 
 VETTA_SANDBOX_PHONE = "4930609859535" 
 DIALOG_360_BASE_URL = os.getenv("DIALOG_360_BASE_URL", "https://waba-sandbox.360dialog.io")
-
-# Email Configuration
-EMAIL_SERVICE = os.getenv("EMAIL_SERVICE", "gmail")
-SENDER_EMAIL = os.getenv("SENDER_EMAIL")
-SENDER_PASSWORD = os.getenv("SENDER_PASSWORD")
-SENDGRID_API_KEY = os.getenv("SENDGRID_API_KEY")
 
 # General Settings
 VERIFY_TOKEN = "vetta_verify_token"
@@ -116,9 +103,7 @@ DAILY_METRICS = defaultdict(lambda: {
     'alerts_triggered': 0,
     'last_reset': datetime.now().date(),
     'payments_verified': 0,
-    'unattended_chats': 0,
-    'payments_received': [],
-    'total_revenue': 0
+    'unattended_chats': 0
 })
 
 # -----------------------------------------------------------
@@ -126,33 +111,40 @@ DAILY_METRICS = defaultdict(lambda: {
 # -----------------------------------------------------------
 
 def send_360dialog_message(phone, text):
-    """Send WhatsApp message via 360dialog API"""
+    """
+    Send WhatsApp message via 360dialog API using D360-API-KEY header.
+    """
     if not DIALOG_360_API_KEY:
         print("❌ Missing DIALOG_360_API_KEY")
         return False
 
     try:
         url = f"{DIALOG_360_BASE_URL}/v1/messages"
+
         headers = {
             "D360-API-KEY": DIALOG_360_API_KEY, 
             "Content-Type": "application/json"
         }
+
         clean_phone = re.sub(r'\D', '', phone)
+
         payload = {
             "recipient_type": "individual",
             "to": clean_phone,
             "type": "text",
-            "text": {"body": text},
+            "text": {
+                "body": text
+            },
             "messaging_product": "whatsapp"
         }
 
         response = requests.post(url, headers=headers, json=payload, timeout=10)
 
-        if response.status_code in [200, 201]:
-            print(f"✅ Message sent to {phone}")
+        if response.status_code == 200 or response.status_code == 201:
+            print(f"✅ 360dialog message sent to {phone}")
             return True
         else:
-            print(f"❌ 360dialog error: {response.status_code}")
+            print(f"❌ 360dialog API error: {response.status_code} - {response.text}")
             logging.error(f"360dialog send failed: {response.text}")
             return False
 
@@ -172,229 +164,16 @@ def send_admin_notification(title, message):
     print(f"[ADMIN] {title}: {message}")
 
 # -----------------------------------------------------------
-# 📧 EMAIL FUNCTIONS
-# -----------------------------------------------------------
-
-def send_email_via_gmail(to_email, subject, body, attachment_data=None, attachment_name='report.csv'):
-    """Send email using Gmail SMTP"""
-    if not SENDER_EMAIL or not SENDER_PASSWORD:
-        print("❌ Missing email credentials")
-        return False
-
-    try:
-        msg = MIMEMultipart()
-        msg['From'] = SENDER_EMAIL
-        msg['To'] = to_email
-        msg['Subject'] = subject
-        msg.attach(MIMEText(body, 'html'))
-
-        if attachment_data:
-            part = MIMEBase('application', 'octet-stream')
-            part.set_payload(attachment_data.encode('utf-8'))
-            encoders.encode_base64(part)
-            part.add_header('Content-Disposition', f'attachment; filename={attachment_name}')
-            msg.attach(part)
-
-        server = smtplib.SMTP('smtp.gmail.com', 587)
-        server.starttls()
-        server.login(SENDER_EMAIL, SENDER_PASSWORD)
-        server.send_message(msg)
-        server.quit()
-
-        print(f"✅ Email sent to {to_email}")
-        return True
-
-    except Exception as e:
-        print(f"❌ Email send failed: {e}")
-        logging.exception("Email send error")
-        return False
-
-def send_email_via_sendgrid(to_email, subject, body, attachment_data=None, attachment_name='report.csv'):
-    """Send email using SendGrid API"""
-    if not SENDGRID_API_KEY:
-        print("❌ Missing SendGrid API key")
-        return False
-
-    try:
-        import base64
-
-        url = "https://api.sendgrid.com/v3/mail/send"
-        headers = {
-            "Authorization": f"Bearer {SENDGRID_API_KEY}",
-            "Content-Type": "application/json"
-        }
-
-        payload = {
-            "personalizations": [{"to": [{"email": to_email}]}],
-            "from": {"email": SENDER_EMAIL, "name": "Vetta Reports"},
-            "subject": subject,
-            "content": [{"type": "text/html", "value": body}]
-        }
-
-        if attachment_data:
-            encoded = base64.b64encode(attachment_data.encode('utf-8')).decode()
-            payload["attachments"] = [{
-                "content": encoded,
-                "filename": attachment_name,
-                "type": "text/csv",
-                "disposition": "attachment"
-            }]
-
-        response = requests.post(url, headers=headers, json=payload, timeout=10)
-
-        if response.status_code == 202:
-            print(f"✅ Email sent via SendGrid to {to_email}")
-            return True
-        else:
-            print(f"❌ SendGrid error: {response.status_code}")
-            return False
-
-    except Exception as e:
-        print(f"❌ SendGrid send failed: {e}")
-        logging.exception("SendGrid error")
-        return False
-
-# -----------------------------------------------------------
-# 📊 EXCEL REPORT GENERATION
-# -----------------------------------------------------------
-
-def generate_excel_report(business, business_phone, report_type='daily'):
-    """Generate CSV report with accounting details"""
-
-    metrics = DAILY_METRICS[business_phone]
-    business_name = business.get('business_name', 'Unknown')
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-
-    # Header
-    writer.writerow(['VETTA BUSINESS REPORT'])
-    writer.writerow(['Business Name:', business_name])
-    writer.writerow(['Staff/Line:', business.get('staff_name', 'N/A')])
-    writer.writerow(['Report Date:', datetime.now().strftime('%B %d, %Y')])
-    writer.writerow(['Report Type:', report_type.upper()])
-    writer.writerow([])
-
-    # Summary
-    writer.writerow(['SUMMARY'])
-    writer.writerow(['Total Messages:', metrics['total_messages']])
-    writer.writerow(['Unique Customers:', len(metrics['unique_customers'])])
-    writer.writerow(['Total Payments:', len(metrics['payments_received'])])
-    writer.writerow(['Total Revenue:', f"₦{metrics['total_revenue']:,}"])
-    writer.writerow(['Fraud Alerts:', metrics['alerts_triggered']])
-    writer.writerow(['Safe Payments:', metrics['payments_verified']])
-    writer.writerow([])
-
-    # Payments
-    writer.writerow(['PAYMENT DETAILS'])
-    writer.writerow(['#', 'Time', 'Customer', 'Amount (₦)', 'Status', 'Message Preview'])
-
-    for i, payment in enumerate(metrics['payments_received'], 1):
-        status = 'Confirmed' if payment.get('confirmed', False) else 'Pending'
-        amount = f"{payment['amount']:,}" if payment['amount'] > 0 else 'Not detected'
-        time_str = datetime.fromisoformat(payment['timestamp']).strftime('%I:%M %p')
-        msg_preview = payment['message'][:50] + '...' if len(payment['message']) > 50 else payment['message']
-
-        writer.writerow([i, time_str, payment['customer_phone'], amount, status, msg_preview])
-
-    writer.writerow([])
-
-    # Customers
-    writer.writerow(['CUSTOMER INTERACTIONS'])
-    writer.writerow(['Unique Customers:', len(metrics['unique_customers'])])
-    for customer in list(metrics['unique_customers'])[:50]:
-        writer.writerow(['', customer])
-
-    writer.writerow([])
-    writer.writerow(['Report generated by VETTA Monitoring System V4.0'])
-    writer.writerow(['www.vetta.ng'])
-
-    csv_content = output.getvalue()
-    output.close()
-    return csv_content
-
-def send_report_email(business, business_phone, report_type='daily'):
-    """Send report email to business owner"""
-
-    owner_email = business.get('owner_email')
-    if not owner_email:
-        return False
-
-    business_name = business.get('business_name', 'Your Business')
-    metrics = DAILY_METRICS[business_phone]
-
-    csv_data = generate_excel_report(business, business_phone, report_type)
-
-    subject = f"Vetta {report_type.title()} Report - {business_name} - {datetime.now().strftime('%B %d, %Y')}"
-
-    body = f"""
-    <html>
-    <head>
-        <style>
-            body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-            .header {{ background: linear-gradient(135deg, #128C7E 0%, #075E54 100%); color: white; padding: 30px; text-align: center; }}
-            .content {{ padding: 20px; }}
-            .summary {{ background: #f8f9fa; padding: 20px; border-radius: 8px; margin: 20px 0; }}
-            .stat {{ display: inline-block; margin: 10px 20px; }}
-            .stat-value {{ font-size: 32px; font-weight: bold; color: #128C7E; }}
-            .stat-label {{ font-size: 14px; color: #666; }}
-            .footer {{ background: #f8f9fa; padding: 20px; text-align: center; margin-top: 30px; }}
-        </style>
-    </head>
-    <body>
-        <div class="header">
-            <h1>🛡️ VETTA {report_type.upper()} REPORT</h1>
-            <p>{business_name}</p>
-            <p>{datetime.now().strftime('%B %d, %Y')}</p>
-        </div>
-
-        <div class="content">
-            <h2>Quick Summary</h2>
-            <div class="summary">
-                <div class="stat">
-                    <div class="stat-value">{len(metrics['payments_received'])}</div>
-                    <div class="stat-label">Payments</div>
-                </div>
-                <div class="stat">
-                    <div class="stat-value">₦{metrics['total_revenue']:,}</div>
-                    <div class="stat-label">Revenue</div>
-                </div>
-                <div class="stat">
-                    <div class="stat-value">{metrics['alerts_triggered']}</div>
-                    <div class="stat-label">Fraud Alerts</div>
-                </div>
-                <div class="stat">
-                    <div class="stat-value">{len(metrics['unique_customers'])}</div>
-                    <div class="stat-label">Customers</div>
-                </div>
-            </div>
-
-            <h3>📎 Detailed Report Attached</h3>
-            <p>Your complete {report_type} report is attached as an Excel file (CSV format).</p>
-            <p>Open in Excel or Google Sheets for full details.</p>
-        </div>
-
-        <div class="footer">
-            <p>Powered by <strong>Vetta Monitoring System V4.0</strong></p>
-            <p style="color: #999;">360dialog Integration</p>
-        </div>
-    </body>
-    </html>
-    """
-
-    filename = f"Vetta_{report_type}_{business_name.replace(' ', '_')}_{datetime.now().strftime('%Y%m%d')}.csv"
-
-    if SENDGRID_API_KEY:
-        return send_email_via_sendgrid(owner_email, subject, body, csv_data, filename)
-    else:
-        return send_email_via_gmail(owner_email, subject, body, csv_data, filename)
-
-# -----------------------------------------------------------
-# 🔍 FRAUD DETECTION
+# 🔍 FRAUD DETECTION (V3.8 - FINAL FIX)
 # -----------------------------------------------------------
 
 def detect_fraud(message, business, customer_phone):
-    """Detect unauthorized account numbers"""
+    """
+    V3.8 LOGIC FIX:
+    - If the 10-digit account number is approved, mark as SAFE (no alert)
+    - Only trigger alert if the account number is NOT in approved list
+    - This prevents false positives when customers don't include bank/name details
+    """
     try:
         business_name = business.get('business_name', 'Unknown')
         approved_patterns = business.get('approved_accounts', [])
@@ -402,64 +181,95 @@ def detect_fraud(message, business, customer_phone):
         owner_phone = business.get('owner_phone')
         business_phone = business.get('business_whatsapp')
 
+        # Step 1: Extract all 10-digit account numbers from the message
         detected_accounts = re.findall(r'\b\d{10}\b', message)
+
         if not detected_accounts:
+            # No account numbers found, nothing to check
             return False
 
+        print(f"🔍 Detected accounts in message: {detected_accounts}")
+
+        # Step 2: Extract approved account numbers from the patterns
+        # Pattern format: "BANK - ACCOUNT_NAME - 1234567890"
         approved_account_numbers = []
         for pattern in approved_patterns:
+            # Extract the 10-digit number from the pattern
             match = re.search(r'\b\d{10}\b', pattern)
             if match:
                 approved_account_numbers.append(match.group(0))
 
-        unauthorized_accounts = [acc for acc in detected_accounts if acc not in approved_account_numbers]
+        print(f"✅ Approved account numbers: {approved_account_numbers}")
 
+        # Step 3: Check each detected account
+        unauthorized_accounts = []
+        for account in detected_accounts:
+            if account not in approved_account_numbers:
+                unauthorized_accounts.append(account)
+                print(f"🚨 UNAUTHORIZED: {account}")
+            else:
+                print(f"✅ AUTHORIZED: {account}")
+
+        # Step 4: If no unauthorized accounts, transaction is safe
         if not unauthorized_accounts:
+            print(f"✅ All accounts authorized. No fraud alert needed.")
+            # Optional: Increment a "safe transaction" counter
             if business_phone:
                 DAILY_METRICS[business_phone]['payments_verified'] += 1
             return False
 
-        # FRAUD DETECTED
+        # Step 5: FRAUD DETECTED - Send alert
         unauthorized_list = ', '.join(unauthorized_accounts)
         message_excerpt = message[:100].replace('\n', ' ')
         if len(message) > 100:
             message_excerpt += "..."
 
         if owner_phone:
-            alert_text = f"""🚨 *VETTA FRAUD ALERT*
+            alert_text = """🚨 *VETTA FRAUD ALERT*
 
 Business: {business_name}
 Staff/Line: {staff_name}
-Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+Time: {current_time}
 
-⚠️ *UNAUTHORIZED ACCOUNT DETECTED!*
-Unauthorized: {unauthorized_list}
+⚠️ *UNAUTHORIZED ACCOUNT NUMBER DETECTED!*
+Unauthorized Account(s): {unauthorized_list}
 
-From: {customer_phone}
-Message: "{message_excerpt}"
+From Customer: {customer_phone}
+Message Preview: "{message_excerpt}"
 
-✅ Your Approved Accounts:
-{chr(10).join(approved_patterns)}
+✅ Your Approved Payment Details:
+{approved_patterns_list}
 
-🔍 Contact your staff immediately!
+🔍 *Action Required:* Contact your staff immediately!
 
 ---
-Vetta Alert System V4.0"""
+Vetta Alert System (V3.8)""".format(
+                business_name=business_name,
+                staff_name=staff_name,
+                current_time=datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                unauthorized_list=unauthorized_list,
+                customer_phone=customer_phone,
+                message_excerpt=message_excerpt,
+                approved_patterns_list='\n'.join(approved_patterns)
+            )
+
+            print(f"🚨 Sending fraud alert for {business_name} (Staff: {staff_name})")
             send_whatsapp_message(owner_phone, alert_text)
 
         send_admin_notification(
-            "🚨 Fraud Detected",
+            "🚨 Fraud Detected (V3.8)",
             f"Business: {business_name}\nStaff: {staff_name}\nUnauthorized: {unauthorized_list}"
         )
 
         log_to_google_sheet({
-            "event_type": "fraud_alert",
+            "event_type": "fraud_alert_v38",
             "business_name": business_name,
             "business_phone": business_phone,
             "details": {
                 "staff_name": staff_name,
                 "unauthorized_accounts": unauthorized_accounts,
-                "customer_phone": customer_phone
+                "customer_phone": customer_phone,
+                "message_preview": message_excerpt
             }
         })
 
@@ -470,48 +280,8 @@ Vetta Alert System V4.0"""
 
     except Exception as e:
         logging.exception("Error in detect_fraud")
+        print(f"❌ Fraud detection error: {e}")
         return False
-
-# -----------------------------------------------------------
-# 💰 PAYMENT TRACKING
-# -----------------------------------------------------------
-
-def extract_payment_amount(message):
-    """Extract payment amount from message"""
-    patterns = [
-        r'₦\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
-        r'NGN\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
-        r'paid\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
-        r'transferred\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)'
-    ]
-
-    for pattern in patterns:
-        match = re.search(pattern, message, re.IGNORECASE)
-        if match:
-            amount_str = match.group(1).replace(',', '')
-            return float(amount_str)
-
-    return 0
-
-def track_payment(message, customer_phone, business_phone):
-    """Track payment received"""
-    amount = extract_payment_amount(message)
-
-    payment_keywords = ['paid', 'transferred', 'sent', 'payment', '₦', 'NGN']
-    is_payment = any(keyword.lower() in message.lower() for keyword in payment_keywords)
-
-    if is_payment or amount > 0:
-        payment_record = {
-            'timestamp': datetime.now().isoformat(),
-            'customer_phone': customer_phone,
-            'amount': amount,
-            'message': message,
-            'confirmed': False
-        }
-
-        DAILY_METRICS[business_phone]['payments_received'].append(payment_record)
-        if amount > 0:
-            DAILY_METRICS[business_phone]['total_revenue'] += amount
 
 # -----------------------------------------------------------
 # 📊 METRICS & REPORTING
@@ -551,10 +321,9 @@ def reset_metrics_if_needed(business_phone):
             'alerts_triggered': 0,
             'last_reset': today,
             'payments_verified': 0,
-            'unattended_chats': 0,
-            'payments_received': [],
-            'total_revenue': 0
+            'unattended_chats': 0
         }
+        print(f"📊 Metrics reset for {business_phone}")
 
 def log_to_google_sheet(data):
     if not SHEET_WEBHOOK_URL:
@@ -569,114 +338,116 @@ def log_to_google_sheet(data):
             "details": json.dumps(data.get("details", {}))
         }
 
-        response = requests.post(SHEET_WEBHOOK_URL, json=formatted_data, timeout=3)
+        response = requests.post(
+            SHEET_WEBHOOK_URL, 
+            json=formatted_data, 
+            timeout=3
+        )
+
         if response.status_code == 200:
             print("📊 Logged to Google Sheets")
 
+    except requests.Timeout:
+        print("⚠️ Google Sheets timeout")
     except Exception as e:
         logging.error(f"Google Sheets error: {e}")
 
-def generate_accounting_summary(business_phone):
-    """Generate accounting summary message"""
-    metrics = DAILY_METRICS[business_phone]
+def generate_daily_report(business, business_phone):
+    try:
+        reset_metrics_if_needed(business_phone)
+        metrics = DAILY_METRICS[business_phone]
+        business_name = business.get('business_name', 'Unknown')
+        staff_name = business.get('staff_name', 'Unknown')
+        owner_phone = business.get('owner_phone')
 
-    summary = f"""💰 *ACCOUNTING SUMMARY*
+        if not owner_phone:
+            return False
 
+        unique_customers = len(metrics['unique_customers'])
+
+        status_line = "✅ All clear - no suspicious activity detected"
+        if metrics['alerts_triggered'] > 0:
+            status_line = f"⚠️ {metrics['alerts_triggered']} fraud alert(s) triggered today. Review your alerts."
+
+        report = f"""📊 *VETTA DAILY REPORT*
+
+Business: {business_name}
+Staff/Line: {staff_name}
 Date: {datetime.now().strftime('%B %d, %Y')}
 
-📊 *Today's Business:*
+📈 *Today's Activity:*
 • Total Messages: {metrics['total_messages']}
-• Unique Customers: {len(metrics['unique_customers'])}
-• Payments Received: {len(metrics['payments_received'])}
-• Total Revenue: ₦{metrics['total_revenue']:,}
+• Unique Customers: {unique_customers}
+• Payments Verified: {metrics['payments_verified']}
+• Unattended Chats: {metrics['unattended_chats']}
+• *Fraud Alerts:* {metrics['alerts_triggered']}
 
-🛡️ *Security:*
-• Safe Payments: {metrics['payments_verified']}
-• Fraud Alerts: {metrics['alerts_triggered']}
+💰 *Status:*
+{status_line}
 
-"""
+---
+Vetta Monitoring System V3.8
+Reply #help for commands"""
 
-    if metrics['payments_received']:
-        summary += "\n💵 *Recent Payments:*\n"
-        for payment in metrics['payments_received'][-5:]:
-            time = datetime.fromisoformat(payment['timestamp']).strftime('%I:%M %p')
-            amount = f"₦{payment['amount']:,}" if payment['amount'] > 0 else "Amount TBD"
-            summary += f"• {time} - {amount}\n"
+        send_whatsapp_message(owner_phone, report)
+        print(f"📊 Daily report sent to {business_name} owner")
+        return True
 
-    summary += "\n---\nVetta Accounting System V4.0"
-    return summary
-
-def send_report_based_on_preference(business, business_phone, report_type='daily'):
-    """Send report via preferred method"""
-
-    prefs = business.get('report_preferences', {})
-    delivery = prefs.get('delivery_method', 'whatsapp')
-    owner_phone = business.get('owner_phone')
-    owner_email = business.get('owner_email')
-
-    if delivery == 'email' and owner_email:
-        return send_report_email(business, business_phone, report_type)
-
-    elif delivery == 'whatsapp' and owner_phone:
-        summary = generate_accounting_summary(business_phone)
-        return send_whatsapp_message(owner_phone, summary)
-
-    elif delivery == 'both':
-        email_success = send_report_email(business, business_phone, report_type) if owner_email else False
-
-        if owner_phone:
-            short_msg = f"""📊 *REPORT READY*
-
-Business: {business.get('business_name')}
-Today: {len(DAILY_METRICS[business_phone]['payments_received'])} payments, ₦{DAILY_METRICS[business_phone]['total_revenue']:,}
-
-📧 Full Excel report sent to: {owner_email}
-
-Reply #accounting for WhatsApp summary"""
-            whatsapp_success = send_whatsapp_message(owner_phone, short_msg)
-        else:
-            whatsapp_success = False
-
-        return email_success or whatsapp_success
-
-    return False
+    except Exception as e:
+        logging.exception("Error generating daily report")
+        return False
 
 # -----------------------------------------------------------
-# 💬 WEBHOOK
+# 💬 360DIALOG WEBHOOK (V3.7 - Stable)
 # -----------------------------------------------------------
 
 @app.route("/webhook", methods=["GET", "POST"])
 def webhook():
-    """Handle 360dialog webhook"""
+    """Handle 360dialog webhook and route message to correct business."""
 
+    # Webhook verification (GET)
     if request.method == "GET":
-        token = request.args.get("hub.verify_token") or request.args.get("verify_token")
+        token = request.args.get("hub.verify_token")
         challenge = request.args.get("hub.challenge")
+
+        if not token:
+            token = request.args.get("verify_token")
 
         if token == VERIFY_TOKEN:
             print("✅ Webhook verified!")
             return challenge
         else:
+            print("❌ Invalid verify token")
             return "Invalid verify token", 403
 
+    # Message processing (POST)
     try:
         data = request.get_json()
+
         entry = data.get("entry", [{}])[0]
         changes = entry.get("changes", [{}])[0]
         value = changes.get("value", {})
 
         to_business_phone = value.get("metadata", {}).get("display_phone_number", "")
+
         if to_business_phone:
             to_business_phone = re.sub(r'\D', '', to_business_phone)
 
         if not to_business_phone:
+            if not data.get("messages") and not data.get("statuses"):
+                return jsonify(success=True), 200
+
             if BUSINESSES:
                 to_business_phone = list(BUSINESSES.keys())[0]
+                print(f"⚠️ Fallback to first business: {to_business_phone}")
             else:
+                print("⚠️ No business registered. Ignoring.")
                 return jsonify(success=True), 200
 
         business = BUSINESSES.get(to_business_phone)
+
         if not business:
+            print(f"⚠️ Message for unregistered line: {to_business_phone}")
             return jsonify(success=True), 200
 
         messages = value.get("messages", [])
@@ -690,91 +461,62 @@ def webhook():
                 continue
 
             message_text = message.get("text", {}).get("body", "")
+            print(f"📩 Message for {business['business_name']} from {customer_phone}: {message_text[:50]}...")
 
+            # Update metrics
             reset_metrics_if_needed(business_phone)
             DAILY_METRICS[business_phone]['total_messages'] += 1
             DAILY_METRICS[business_phone]['unique_customers'].add(customer_phone)
 
-            # Track potential payment
-            track_payment(message_text, customer_phone, business_phone)
-
+            # Check for owner commands
             owner_phone = business.get('owner_phone', '')
             clean_customer_phone = re.sub(r'\D', '', customer_phone)
 
-            # Owner commands
             if clean_customer_phone == owner_phone:
                 command = message_text.strip().lower()
 
-                if command in ['#report', '#dailyreport']:
-                    send_report_based_on_preference(business, business_phone, 'daily')
-                    continue
-
-                elif command == '#accounting':
-                    summary = generate_accounting_summary(business_phone)
-                    send_whatsapp_message(owner_phone, summary)
+                if command == '#dailyreport' or command == '#report':
+                    generate_daily_report(business, business_phone)
                     continue
 
                 elif command == '#status':
                     status_msg = f"""📊 *VETTA STATUS*
 
-Business: {business.get('business_name')}
+Business: {business.get('business_name')}  
 Staff: {business.get('staff_name')}
-Status: ✅ Active
+Status: ✅ Active & Monitoring
 
-*Today:*
+*Today's Stats:*
 • Messages: {DAILY_METRICS[business_phone]['total_messages']}
-• Revenue: ₦{DAILY_METRICS[business_phone]['total_revenue']:,}
 • Alerts: {DAILY_METRICS[business_phone]['alerts_triggered']}
+• Safe Payments: {DAILY_METRICS[business_phone]['payments_verified']}
+• Unique Customers: {len(DAILY_METRICS[business_phone]['unique_customers'])}
 
 All systems operational 🛡️
-V4.0 - Powered by 360dialog"""
+Powered by 360dialog (V3.8)
+
+Commands: #report #status #help"""
                     send_whatsapp_message(owner_phone, status_msg)
-                    continue
-
-                elif command.startswith('#email '):
-                    new_email = command.replace('#email ', '').strip()
-                    if '@' in new_email and '.' in new_email:
-                        business['owner_email'] = new_email
-                        save_businesses(BUSINESSES)
-                        send_whatsapp_message(owner_phone, f"✅ Email updated: {new_email}")
-                    else:
-                        send_whatsapp_message(owner_phone, "❌ Invalid email format")
-                    continue
-
-                elif command == '#settings email':
-                    if business.get('owner_email'):
-                        if 'report_preferences' not in business:
-                            business['report_preferences'] = {}
-                        business['report_preferences']['delivery_method'] = 'email'
-                        save_businesses(BUSINESSES)
-                        send_whatsapp_message(owner_phone, f"✅ Reports → Email: {business['owner_email']}")
-                    else:
-                        send_whatsapp_message(owner_phone, "❌ Set email first: #email your@email.com")
                     continue
 
                 elif command == '#help':
                     help_msg = f"""💡 *VETTA COMMANDS*
 
-*Reports & Analytics:*
-• #report - Daily summary
-• #accounting - Revenue summary
-• #status - System check
-
-*Settings:*
-• #email your@email.com - Set email
-• #settings email - Email reports
-• #settings whatsapp - WhatsApp reports
-• #settings both - Both methods
+*Owner Commands:*
+• #report - Get today's summary
+• #status - System status check
+• #help - Show this menu
 
 *Auto Features:*
 • Instant fraud alerts
-• Payment tracking
-• Revenue calculation
+• Unauthorized account detection
+• Daily activity tracking
+• Safe payment verification
 
-Questions? Reply "support"
+Questions? Reply "support"  
 
 ---
-Vetta V4.0"""
+Vetta Monitoring V3.8"""
                     send_whatsapp_message(owner_phone, help_msg)
                     continue
 
@@ -784,7 +526,7 @@ Vetta V4.0"""
         return jsonify(success=True), 200
 
     except Exception as e:
-        logging.exception("Webhook error")
+        logging.exception("Webhook processing error")
         return jsonify(success=False, error=str(e)), 500
 
 # -----------------------------------------------------------
@@ -797,7 +539,7 @@ def home():
     <!DOCTYPE html>
     <html>
     <head>
-        <title>Vetta Monitoring V4.0</title>
+        <title>Vetta Monitoring V3.8</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
             * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -830,7 +572,7 @@ def home():
                 border-radius: 20px;
                 font-size: 14px;
                 color: #666;
-                margin: 5px;
+                margin-bottom: 20px;
             }
             .stats {
                 background: #f8f9fa;
@@ -840,17 +582,6 @@ def home():
             }
             .stat-number { font-size: 48px; font-weight: bold; color: #128C7E; }
             .stat-label { color: #666; font-size: 14px; margin-top: 5px; }
-            .features {
-                text-align: left;
-                background: #f8f9fa;
-                padding: 20px;
-                border-radius: 10px;
-                margin: 20px 0;
-            }
-            .features h3 { color: #128C7E; margin-bottom: 10px; font-size: 16px; }
-            .features ul { list-style: none; padding: 0; }
-            .features li { padding: 5px 0; color: #666; font-size: 14px; }
-            .features li:before { content: "✓ "; color: #25D366; font-weight: bold; }
             .buttons { display: flex; flex-direction: column; gap: 15px; }
             button, .btn {
                 background: #25D366;
@@ -872,34 +603,18 @@ def home():
         <div class="container">
             <div class="logo">🛡️</div>
             <h1>VETTA</h1>
-            <p class="tagline">Complete WhatsApp Business Protection</p>
-            <p class="version">Version 4.0 - Full Integration</p>
-            <div>
-                <div class="badge">Fraud Detection</div>
-                <div class="badge">Accounting</div>
-                <div class="badge">Email Reports</div>
-            </div>
+            <p class="tagline">WhatsApp Monitoring & Risk Alert System</p>
+            <p class="version">Version 3.8 - Final Release</p>
+            <div class="badge">Powered by 360dialog</div>
 
             <div class="stats">
                 <div class="stat-number">{{ business_count }}</div>
-                <div class="stat-label">Businesses Protected</div>
-            </div>
-
-            <div class="features">
-                <h3>🚀 Complete System Features:</h3>
-                <ul>
-                    <li>Real-time fraud detection</li>
-                    <li>Automatic payment tracking</li>
-                    <li>Revenue calculation</li>
-                    <li>Excel report generation</li>
-                    <li>Email & WhatsApp delivery</li>
-                    <li>Customer analytics</li>
-                </ul>
+                <div class="stat-label">Business Lines Protected</div>
             </div>
 
             <div class="buttons">
-                <a href="/onboard" class="btn">Register Your Business</a>
-                <a href="/status" class="btn" style="background:#075E54">System Dashboard</a>
+                <a href="/onboard" class="btn">Register Business Line</a>
+                <a href="/status" class="btn" style="background:#075E54">System Status</a>
             </div>
         </div>
     </body>
@@ -908,67 +623,47 @@ def home():
 
 @app.route("/onboard", methods=["GET", "POST"])
 def onboard():
-    """Business onboarding with email and preferences"""
+    """Business onboarding (V3.8)"""
     if request.method == "POST":
         try:
             business_name = request.form.get("business_name", "").strip()
             owner_phone = re.sub(r'\D', '', request.form.get("owner_phone", "").strip())
             business_phone = re.sub(r'\D', '', request.form.get("business_whatsapp", "").strip())
             staff_name = request.form.get("staff_name", "").strip()
-            owner_email = request.form.get("owner_email", "").strip().lower()
-            report_delivery = request.form.get("report_delivery", "whatsapp")
-            expected_orders = request.form.get("expected_orders", "low")
 
             bank_name = request.form.get("bank_name", "").strip().upper()
             account_number = re.sub(r'\D', '', request.form.get("account_number", "").strip())
             account_name = request.form.get("account_name", "").strip().upper()
 
-            # Validations
             if not business_name or not staff_name:
-                return "❌ Business name and Staff Name required", 400
-
-            if owner_email and ('@' not in owner_email or '.' not in owner_email):
-                return "❌ Invalid email format", 400
-
+                return "❌ Business name and Staff Name are required", 400
             if not re.match(r"^\d{10,15}$", owner_phone):
-                return "❌ Invalid owner phone", 400
+                return "❌ Invalid owner phone (10-15 digits required)", 400
             if not re.match(r"^\d{10,15}$", business_phone):
-                return "❌ Invalid business phone", 400
+                return "❌ Invalid business phone (10-15 digits required)", 400
 
-            # Sandbox validation
+            # Sandbox constraints
             if business_phone != VETTA_SANDBOX_PHONE:
-                 return f"❌ Sandbox: Business phone must be {VETTA_SANDBOX_PHONE}", 400
-            if owner_phone != re.sub(r'\D', '', ADMIN_PHONE):
-                 return f"❌ Sandbox: Owner phone must be {ADMIN_PHONE}", 400
+                 return f"❌ For sandbox, Business WhatsApp must be: {VETTA_SANDBOX_PHONE}", 400
+            if owner_phone != ADMIN_PHONE:
+                 return f"❌ For sandbox, Owner Phone must be: {ADMIN_PHONE}", 400
 
+            # Validate account details
             if not bank_name or not account_name or not re.match(r"^\d{10}$", account_number):
-                return "❌ Provide Bank, Account Name, and 10-digit Number", 400
+                return "❌ Provide Bank Name, Account Name, and 10-digit Account Number", 400
 
-            # Auto-suggest delivery
-            if not owner_email:
-                report_delivery = "whatsapp"
-            elif expected_orders == "high" and report_delivery == "whatsapp":
-                report_delivery = "email"
-            elif expected_orders == "medium" and report_delivery == "whatsapp":
-                report_delivery = "both"
-
+            # Create standardized pattern
             approved_pattern = f"{bank_name} - {account_name} - {account_number}"
+            approved_accounts = [approved_pattern]
+
+            is_new = business_phone not in BUSINESSES
 
             business_data = {
                 "business_name": business_name,
                 "owner_phone": owner_phone,
-                "owner_email": owner_email,
                 "business_whatsapp": business_phone,
                 "staff_name": staff_name,
-                "approved_accounts": [approved_pattern],
-                "expected_orders": expected_orders,
-                "report_preferences": {
-                    "delivery_method": report_delivery,
-                    "frequency": "daily",
-                    "email_reports": owner_email and report_delivery in ["email", "both"],
-                    "whatsapp_alerts": True,
-                    "daily_summary_time": "20:00"
-                },
+                "approved_accounts": approved_accounts,
                 "onboarded_date": BUSINESSES.get(business_phone, {}).get(
                     "onboarded_date", 
                     datetime.now().isoformat()
@@ -976,240 +671,385 @@ def onboard():
                 "status": "active"
             }
 
-            is_new = business_phone not in BUSINESSES
             BUSINESSES[business_phone] = business_data
             save_businesses(BUSINESSES)
 
             action = "registered" if is_new else "updated"
 
-            delivery_info = ""
-            if report_delivery == "email":
-                delivery_info = f"\n\n📧 *Reports to Email:*\n{owner_email}"
-            elif report_delivery == "both":
-                delivery_info = f"\n\n📧 *Reports to BOTH:*\n• WhatsApp (quick)\n• Email: {owner_email} (detailed)"
+            welcome_msg = """👋 *Welcome to VETTA V3.8!*
 
-            welcome_msg = f"""👋 *Welcome to VETTA V4.0!*
-
-Your business has been {action}.
+Your business line has been successfully {action}.
 
 *Business:* {business_name}
-*Staff:* {staff_name}
-*Status:* ✅ Active
+*Staff/Line:* {staff_name}
+*Status:* ✅ Active & Monitoring
 
-*What We Do:*
-✓ Fraud detection (instant alerts)
-✓ Payment tracking (automatic)
-✓ Revenue calculation (daily)
-✓ Excel reports (email/WhatsApp)
+*What We Monitor:*
+• Unauthorized account numbers
+• Suspicious payment requests
 
-*Protected Account:*
-{approved_pattern}
-{delivery_info}
+*Approved Payment Details:*
+{approved_accounts_list}
 
 *Your Commands:*
-• #accounting - Revenue summary
-• #report - Full report
+• #report - Daily summary
 • #status - System check
-• #settings - Change preferences
-• #help - All commands
+• #help - Command list
 
-You're fully protected! 🛡️
+You'll receive instant alerts for any unauthorized accounts!
 
 ---
-Vetta V4.0"""
+Powered by 360dialog 🛡️""".format(
+                action=action,
+                business_name=business_name,
+                staff_name=staff_name,
+                approved_accounts_list='\n• '.join(approved_accounts)
+            )
 
             send_whatsapp_message(owner_phone, welcome_msg)
 
             send_admin_notification(
-                f"Business {action.title()}",
-                f"{business_name}\nStaff: {staff_name}\nEmail: {owner_email or 'None'}\nDelivery: {report_delivery}"
+                f"Business {action.title()} (V3.8)",
+                f"{business_name} ({staff_name})\nAccount: {approved_pattern}"
             )
 
-            delivery_display = {
-                "whatsapp": "📱 WhatsApp only",
-                "email": f"📧 Email: {owner_email}",
-                "both": f"📱 WhatsApp + 📧 {owner_email}"
-            }
-
-            return f"""<html>
-            <head>
-                <meta name="viewport" content="width=device-width, initial-scale=1">
-                <style>
-                    body {{ font-family: sans-serif; padding: 20px; background: #f5f5f5; }}
-                    .container {{ max-width: 600px; margin: 0 auto; background: white; padding: 40px; border-radius: 12px; text-align: center; }}
-                    h2 {{ color: #128C7E; }}
-                    .box {{ background: #e8f5e9; padding: 20px; border-radius: 8px; margin: 20px 0; font-family: monospace; }}
-                    .info {{ background: #f0f0f0; padding: 15px; border-radius: 8px; margin: 10px 0; text-align: left; }}
-                    .btn {{ display: inline-block; background: #25D366; color: white; padding: 15px 30px; border-radius: 8px; text-decoration: none; margin-top: 20px; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <h2>✅ Success!</h2>
-                    <p><strong>{business_name}</strong> is now protected!</p>
-
-                    <div class="box">
-                        <strong>Protected Account:</strong><br>
-                        {approved_pattern}
-                    </div>
-
-                    <div class="info">
-                        <strong>📊 Reports:</strong> {delivery_display[report_delivery]}<br>
-                        <strong>🔔 Fraud Alerts:</strong> Instant (WhatsApp)<br>
-                        <strong>💰 Accounting:</strong> Automatic daily
-                    </div>
-
-                    <p>Check WhatsApp for your welcome message!</p>
-                    <a href="/" class="btn">← Back Home</a>
-                </div>
-            </body>
-            </html>"""
+            return f"""<html><body style="text-align:center;padding:50px;font-family:sans-serif;">
+                <h2>✅ Success!</h2>
+                <p>Your business has been {action}!</p>
+                <p><strong>Monitored Account:</strong></p>
+                <p style="background:#f0f0f0;padding:15px;border-radius:8px;margin:20px 0;">{approved_pattern}</p>
+                <p>Check WhatsApp for your welcome message!</p>
+                <p style="margin-top:30px;"><a href="/" style="color:#25D366;">← Back to Home</a></p>
+                </body></html>"""
 
         except Exception as e:
             logging.exception("Onboarding error")
             return f"❌ Error: {str(e)}", 500
 
-    # GET - Show form
-    admin_display = ADMIN_PHONE if ADMIN_PHONE else "YOUR_PHONE"
-
-    return render_template_string(f"""<!DOCTYPE html>
-    <html>
+    # Display form
+    admin_phone_display = ADMIN_PHONE if ADMIN_PHONE else "YOUR_VERIFIED_PHONE"
+    return render_template_string(f"""<!DOCTYPE html><html>
     <head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
             body {{ font-family: sans-serif; padding: 20px; background: #f5f5f5; }}
-            .form-container {{ max-width: 700px; margin: 0 auto; background: white; padding: 40px; border-radius: 12px; }}
-            h2 {{ color: #128C7E; }}
-            .notice {{ background: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; }}
-            label {{ display: block; margin-top: 20px; font-weight: 600; }}
-            input, select {{ width: 100%; padding: 12px; margin-top: 5px; border: 2px solid #ddd; border-radius: 8px; box-sizing: border-box; }}
+            .form-container {{ max-width: 600px; margin: 0 auto; background: white; padding: 40px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }}
+            h2 {{ color: #128C7E; margin-bottom: 10px; }}
+            .notice {{ background: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; border-radius: 4px; }}
+            .notice strong {{ color: #856404; }}
+            label {{ display: block; margin-top: 20px; font-weight: 600; color: #333; }}
+            input, textarea {{ width: 100%; padding: 12px; margin-top: 5px; border: 2px solid #ddd; border-radius: 8px; font-size: 14px; }}
+            input:focus {{ border-color: #25D366; outline: none; }}
             .section {{ background: #f8f9fa; padding: 20px; border-radius: 8px; margin: 20px 0; }}
-            .section h3 {{ color: #128C7E; margin: 0 0 15px 0; }}
-            .help-text {{ font-size: 13px; color: #666; margin-top: 5px; }}
-            .radio-option {{ display: block; padding: 12px; border: 2px solid #ddd; border-radius: 8px; margin: 8px 0; cursor: pointer; }}
-            .radio-option:hover {{ border-color: #25D366; background: #f0fff0; }}
+            .section h3 {{ color: #128C7E; margin-bottom: 15px; }}
             button {{ width: 100%; padding: 16px; background: #25D366; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; margin-top: 30px; }}
             button:hover {{ background: #128C7E; }}
+            .back-link {{ display: block; text-align: center; margin-top: 20px; color: #666; text-decoration: none; }}
         </style>
-        <script>
-            function updateRecommendation() {{
-                const orders = document.getElementById('expected_orders').value;
-                const email = document.getElementById('owner_email').value;
-                const rec = document.getElementById('recommendation');
-
-                if (!email) {{
-                    rec.innerHTML = '💡 WhatsApp only (no email)';
-                    document.querySelector('input[value="whatsapp"]').checked = true;
-                }} else if (orders === 'high') {{
-                    rec.innerHTML = '💡 Recommended: Email (50+ orders)';
-                    document.querySelector('input[value="email"]').checked = true;
-                }} else if (orders === 'medium') {{
-                    rec.innerHTML = '💡 Recommended: Both';
-                    document.querySelector('input[value="both"]').checked = true;
-                }} else {{
-                    rec.innerHTML = '💡 Recommended: WhatsApp';
-                    document.querySelector('input[value="whatsapp"]').checked = true;
-                }}
-            }}
-        </script>
     </head>
     <body>
         <div class="form-container">
-            <h2>📋 Register Business - V4.0</h2>
-            <p style="color: #666;">Fraud Detection + Accounting + Email Reports</p>
+            <h2>📋 Register Business Line</h2>
+            <p style="color: #666; margin-bottom: 20px;">Version 3.8 - Simplified Fraud Detection</p>
 
             <div class="notice">
-                <strong>⚠️ Sandbox:</strong><br>
-                Owner Phone: <strong>{admin_display}</strong><br>
-                Business Phone: <strong>{VETTA_SANDBOX_PHONE}</strong>
+                <strong>⚠️ Sandbox Testing Notice:</strong><br>
+                • Owner Phone must be: <strong>{admin_phone_display}</strong><br>
+                • Business WhatsApp must be: <strong>{VETTA_SANDBOX_PHONE}</strong>
             </div>
 
             <form method="POST">
-                <div class="section">
-                    <h3>Business Info</h3>
-                    <label>Business Name *</label>
-                    <input name="business_name" placeholder="Ada's Fashion" required>
+                <label>Business Name *</label>
+                <input name="business_name" placeholder="e.g., Ada's Fashion Store" required>
 
-                    <label>Staff/Line Name *</label>
-                    <input name="staff_name" placeholder="Tunde - Sales" required>
-                </div>
+                <label>Owner WhatsApp Number *</label>
+                <input name="owner_phone" value="{admin_phone_display}" placeholder="{admin_phone_display}" required>
 
-                <div class="section">
-                    <h3>Contact</h3>
-                    <label>Owner WhatsApp *</label>
-                    <input name="owner_phone" value="{admin_display}" required>
+                <label>Business WhatsApp Number *</label>
+                <input name="business_whatsapp" value="{VETTA_SANDBOX_PHONE}" placeholder="{VETTA_SANDBOX_PHONE}" required>
 
-                    <label>Owner Email (Optional)</label>
-                    <input type="email" name="owner_email" id="owner_email" placeholder="ada@example.com" onchange="updateRecommendation()">
-                    <div class="help-text">For Excel reports</div>
-
-                    <label>Business WhatsApp *</label>
-                    <input name="business_whatsapp" value="{VETTA_SANDBOX_PHONE}" required>
-                </div>
+                <label>Staff/Line Name *</label>
+                <input name="staff_name" placeholder="e.g., Tunde - Sales Line" required>
 
                 <div class="section">
-                    <h3>Approved Account</h3>
+                    <h3>Approved Payment Account</h3>
+
                     <label>Bank Name *</label>
-                    <input name="bank_name" placeholder="UBA" required>
+                    <input name="bank_name" placeholder="e.g., UBA, GTBank, Access Bank" required>
 
                     <label>Account Number *</label>
-                    <input name="account_number" maxlength="10" placeholder="1234567890" required>
+                    <input name="account_number" type="text" pattern="\d{10}" placeholder="10 digits (e.g., 1234567890)" required>
 
                     <label>Account Name *</label>
-                    <input name="account_name" placeholder="ADA FASHION" required>
+                    <input name="account_name" placeholder="e.g., JOHN DOE" required>
                 </div>
 
-                <div class="section">
-                    <h3>Report Preferences</h3>
-                    <label>Daily Order Volume?</label>
-                    <select name="expected_orders" id="expected_orders" onchange="updateRecommendation()">
-                        <option value="low">1-20 orders/day</option>
-                        <option value="medium">20-50 orders/day</option>
-                        <option value="high">50+ orders/day</option>
-                    </select>
-
-                    <div id="recommendation" style="background: #e8f5e9; padding: 10px; border-radius: 6px; margin: 15px 0;">
-                        💡 WhatsApp only (no email)
-                    </div>
-
-                    <label class="radio-option">
-                        <input type="radio" name="report_delivery" value="whatsapp" checked>
-                        <strong>📱 WhatsApp Only</strong> - Quick summaries
-                    </label>
-
-                    <label class="radio-option">
-                        <input type="radio" name="report_delivery" value="email">
-                        <strong>📧 Email Only</strong> - Excel reports
-                    </label>
-
-                    <label class="radio-option">
-                        <input type="radio" name="report_delivery" value="both">
-                        <strong>📱📧 Both</strong> - Alerts + Excel
-                    </label>
-                </div>
-
-                <button type="submit">Register Business</button>
+                <button type="submit">Register Business Line</button>
             </form>
 
-            <p style="text-align: center; margin-top: 20px;"><a href="/">← Home</a></p>
+            <a href="/" class="back-link">← Back to Home</a>
         </div>
     </body>
     </html>""")
 
+@app.route("/status")
+def status():
+    """System status page"""
+    total_businesses = len(BUSINESSES)
+    total_messages = sum(m['total_messages'] for m in DAILY_METRICS.values())
+    total_alerts = sum(m['alerts_triggered'] for m in DAILY_METRICS.values())
+    total_verified = sum(m['payments_verified'] for m in DAILY_METRICS.values())
+
+    return render_template_string("""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>System Status - Vetta V3.8</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="refresh" content="30">
+        <style>
+            body {
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+                background: linear-gradient(135deg, #128C7E 0%, #075E54 100%);
+                min-height: 100vh;
+                padding: 20px;
+            }
+            .container {
+                max-width: 900px;
+                margin: 40px auto;
+                background: white;
+                border-radius: 20px;
+                padding: 40px;
+                box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            }
+            h1 {
+                color: #128C7E;
+                text-align: center;
+                margin-bottom: 10px;
+            }
+            .version {
+                text-align: center;
+                color: #999;
+                font-size: 14px;
+                margin-bottom: 30px;
+            }
+            .status-indicator {
+                display: inline-block;
+                width: 12px;
+                height: 12px;
+                background: #25D366;
+                border-radius: 50%;
+                margin-right: 8px;
+                animation: pulse 2s infinite;
+            }
+            @keyframes pulse {
+                0%, 100% { opacity: 1; }
+                50% { opacity: 0.5; }
+            }
+            .stats-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+                gap: 20px;
+                margin-bottom: 30px;
+            }
+            .stat-card {
+                background: #f8f9fa;
+                padding: 25px;
+                border-radius: 15px;
+                text-align: center;
+            }
+            .stat-value {
+                font-size: 48px;
+                font-weight: bold;
+                color: #128C7E;
+                margin-bottom: 10px;
+            }
+            .stat-label {
+                color: #666;
+                font-size: 14px;
+            }
+            .businesses-list {
+                margin-top: 30px;
+            }
+            .business-item {
+                background: #f8f9fa;
+                padding: 20px;
+                border-radius: 12px;
+                margin-bottom: 15px;
+            }
+            .business-name {
+                font-weight: 600;
+                color: #333;
+                font-size: 18px;
+                margin-bottom: 8px;
+            }
+            .business-detail {
+                color: #666;
+                font-size: 14px;
+                margin: 5px 0;
+            }
+            .approved-account {
+                background: #e8f5e9;
+                padding: 10px;
+                border-radius: 6px;
+                margin-top: 10px;
+                font-family: monospace;
+                font-size: 13px;
+            }
+            .back-btn {
+                display: block;
+                text-align: center;
+                background: #25D366;
+                color: white;
+                padding: 16px;
+                border-radius: 12px;
+                text-decoration: none;
+                margin-top: 30px;
+                font-weight: 600;
+                transition: all 0.3s;
+            }
+            .back-btn:hover {
+                background: #128C7E;
+                transform: translateY(-2px);
+            }
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <h1>🛡️ System Status</h1>
+            <p class="version">Vetta V3.8 - Final Release</p>
+            <p style="text-align: center; color: #666; margin-bottom: 30px;">
+                <span class="status-indicator"></span>
+                All Systems Operational
+            </p>
+
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-value">{{ total_businesses }}</div>
+                    <div class="stat-label">Active Lines</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">{{ total_messages }}</div>
+                    <div class="stat-label">Messages Today</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">{{ total_alerts }}</div>
+                    <div class="stat-label">Fraud Alerts</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">{{ total_verified }}</div>
+                    <div class="stat-label">Safe Payments</div>
+                </div>
+            </div>
+
+            {% if businesses %}
+            <div class="businesses-list">
+                <h3 style="margin-bottom: 20px; color: #333;">Monitored Businesses</h3>
+                {% for phone, business in businesses.items() %}
+                <div class="business-item">
+                    <div class="business-name">{{ business.business_name }}</div>
+                    <div class="business-detail">📞 Line: {{ phone }}</div>
+                    <div class="business-detail">👤 Staff: {{ business.staff_name }}</div>
+                    <div class="business-detail">✅ Status: Active & Monitoring</div>
+                    {% if business.approved_accounts %}
+                    <div class="approved-account">
+                        🔒 Protected Account: {{ business.approved_accounts[0] }}
+                    </div>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            <a href="/" class="back-btn">← Back to Home</a>
+        </div>
+    </body>
+    </html>
+    """, 
+    total_businesses=total_businesses,
+    total_messages=total_messages,
+    total_alerts=total_alerts,
+    total_verified=total_verified,
+    businesses=BUSINESSES)
+
+# -----------------------------------------------------------
+# 🔧 UTILITY ENDPOINTS
+# -----------------------------------------------------------
+
+@app.route("/test")
+def test():
+    """Test fraud detection manually"""
+    api_key = request.args.get('api_key')
+
+    if api_key != ADMIN_API_KEY:
+        return jsonify({"error": "Invalid API key"}), 403
+
+    if not BUSINESSES:
+        return jsonify({"error": "No businesses registered"}), 400
+
+    first_phone = list(BUSINESSES.keys())[0]
+    business = BUSINESSES[first_phone]
+    owner_phone = business.get('owner_phone')
+
+    test_msg = f"""🧪 *VETTA V3.8 TEST*
+
+Business: {business.get('business_name')}
+Staff: {business.get('staff_name')}
+
+✅ System is working correctly!
+
+Your fraud detection is active and monitoring for unauthorized accounts.
+
+Test Cases:
+1. Send authorized account number → No alert
+2. Send unauthorized number → Alert triggered
+
+---
+Vetta V3.8 Test System"""
+
+    success = send_whatsapp_message(owner_phone, test_msg)
+
+    return jsonify({
+        "status": "test_sent" if success else "test_failed",
+        "business": business.get('business_name'),
+        "owner_phone": owner_phone
+    })
+
+@app.route("/health")
+def health():
+    """Health check endpoint"""
+    return jsonify({
+        "status": "healthy",
+        "version": "3.8",
+        "businesses": len(BUSINESSES),
+        "timestamp": datetime.now().isoformat(),
+        "api_configured": bool(DIALOG_360_API_KEY),
+        "admin_phone_set": bool(ADMIN_PHONE)
+    })
+
+# -----------------------------------------------------------
+# 🚀 STARTUP
+# -----------------------------------------------------------
+
 if __name__ == "__main__":
     if not ADMIN_PHONE:
-        print("!!! FATAL CONFIG ERROR: ADMIN_PHONE MISSING. Please set the ADMIN_PHONE secret. !!!")
+        print("!!! FATAL: ADMIN_PHONE not set in Secrets !!!")
     if not DIALOG_360_API_KEY:
-        print("!!! FATAL CONFIG ERROR: DIALOG_360_API_KEY MISSING. Please set the DIALOG_360_API_KEY secret. !!!")
+        print("!!! FATAL: DIALOG_360_API_KEY not set in Secrets !!!")
 
     print("=" * 60)
-    print("🚀 VETTA WHATSAPP MONITORING SYSTEM v3.6 (Strict Three-Field Onboarding)")
-    print("    Powered by 360dialog")
+    print("🚀 VETTA WHATSAPP MONITORING SYSTEM V3.8")
+    print("   Final Release - Simplified Fraud Detection")
     print("=" * 60)
     print(f"📊 Business lines loaded: {len(BUSINESSES)}")
-    print(f"✅ Sandbox API key configured (via Secret)")
+    print(f"✅ 360dialog API configured")
     print(f"✅ Sandbox Number: {VETTA_SANDBOX_PHONE}")
-    print(f"✅ **Verified Sender Phone (ADMIN_PHONE): {ADMIN_PHONE}**")
+    print(f"✅ Verified Phone: {ADMIN_PHONE}")
+    print("=" * 60)
+    print("🎯 V3.8 Changes:")
+    print("   • Simplified fraud detection (account number only)")
+    print("   • Eliminated false positives")
+    print("   • Added safe payment tracking")
     print("=" * 60)
 
     app.run(host="0.0.0.0", port=5000, debug=False)
