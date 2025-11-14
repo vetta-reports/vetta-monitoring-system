@@ -1241,7 +1241,7 @@ Powered by Twilio 🛡️""".format(
                     <input name="bank_name" placeholder="e.g., UBA, GTBank, Access Bank" required>
 
                     <label>Account Number *</label>
-                    <input name="account_number" type="text" pattern="\d{10}" placeholder="10 digits (e.g., 1234567890)" required>
+                    <input name="account_number" type="text" pattern="[0-9]{10}" title="Enter exactly 10 digits" inputmode="numeric" placeholder="10 digits (e.g., 1234567890)" required>
 
                     <label>Account Name *</label>
                     <input name="account_name" placeholder="e.g., JOHN DOE" required>
