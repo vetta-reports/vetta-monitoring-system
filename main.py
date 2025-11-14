@@ -1,9 +1,17 @@
 import os, re, json, logging, requests
 from flask import Flask, request, jsonify, render_template_string
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections import defaultdict
 from threading import Lock
 import shutil
+import smtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.mime.base import MIMEBase
+from email import encoders
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+import io
 
 # -----------------------------------------------------------
 # 🔧 CONFIGURATION - VETTA V5.0 (Twilio WhatsApp Integration)
@@ -15,6 +23,10 @@ ADMIN_PHONE = os.getenv("ADMIN_PHONE")
 TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
 TWILIO_WHATSAPP_NUMBER = os.getenv("TWILIO_WHATSAPP_NUMBER")
+
+# Email Configuration
+SENDER_EMAIL = os.getenv("SENDER_EMAIL")
+SENDER_PASSWORD = os.getenv("SENDER_PASSWORD")
 
 # General Settings
 VERIFY_TOKEN = "vetta_verify_token"
@@ -164,6 +176,289 @@ def send_admin_notification(title, message):
         full_message = f"📢 *{title}*\n\n{message}\n\nTime: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
         send_whatsapp_message(clean_admin_phone, full_message)
     print(f"[ADMIN] {title}: {message}")
+
+# -----------------------------------------------------------
+# 📧 EMAIL FUNCTIONS WITH EXCEL ATTACHMENTS (V5.0)
+# -----------------------------------------------------------
+
+def create_excel_report(business, metrics_data, report_type='daily'):
+    """
+    Create an Excel report with detailed metrics.
+    Returns: BytesIO object containing the Excel file
+    """
+    try:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = f"{report_type.capitalize()} Report"
+        
+        business_name = business.get('business_name', 'Unknown')
+        staff_name = business.get('staff_name', 'Unknown')
+        
+        header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
+        header_font = Font(color="FFFFFF", bold=True, size=12)
+        
+        ws['A1'] = f"VETTA {report_type.upper()} REPORT"
+        ws['A1'].font = Font(bold=True, size=14)
+        ws.merge_cells('A1:D1')
+        
+        ws['A3'] = "Business:"
+        ws['B3'] = business_name
+        ws['A4'] = "Staff/Line:"
+        ws['B4'] = staff_name
+        ws['A5'] = "Report Date:"
+        ws['B5'] = datetime.now().strftime('%B %d, %Y')
+        ws['A6'] = "Report Type:"
+        ws['B6'] = report_type.capitalize()
+        
+        ws['A8'] = "Metric"
+        ws['B8'] = "Value"
+        ws['A8'].fill = header_fill
+        ws['B8'].fill = header_fill
+        ws['A8'].font = header_font
+        ws['B8'].font = header_font
+        
+        row = 9
+        metrics_display = {
+            'total_messages': 'Total Messages',
+            'unique_customers': 'Unique Customers',
+            'payments_verified': 'Payments Verified',
+            'unattended_chats': 'Unattended Chats',
+            'alerts_triggered': 'Fraud Alerts Triggered'
+        }
+        
+        for key, label in metrics_display.items():
+            value = metrics_data.get(key, 0)
+            if isinstance(value, set):
+                value = len(value)
+            ws[f'A{row}'] = label
+            ws[f'B{row}'] = value
+            row += 1
+        
+        for column in ws.columns:
+            max_length = 0
+            column_letter = column[0].column_letter
+            for cell in column:
+                try:
+                    cell_value = str(cell.value) if cell.value is not None else ""
+                    if len(cell_value) > max_length:
+                        max_length = len(cell_value)
+                except:
+                    pass
+            adjusted_width = min(max_length + 2, 50)
+            ws.column_dimensions[column_letter].width = adjusted_width
+        
+        excel_buffer = io.BytesIO()
+        wb.save(excel_buffer)
+        excel_buffer.seek(0)
+        return excel_buffer
+        
+    except Exception as e:
+        logging.exception(f"Error creating Excel report: {e}")
+        return None
+
+def send_email_report(to_email, subject, body_text, excel_attachment=None, filename="report.xlsx"):
+    """
+    Send email with optional Excel attachment.
+    """
+    if not SENDER_EMAIL or not SENDER_PASSWORD:
+        print("❌ Email credentials not configured")
+        return False
+    
+    if not to_email or '@' not in to_email:
+        print("❌ Invalid email address")
+        return False
+    
+    try:
+        msg = MIMEMultipart()
+        msg['From'] = SENDER_EMAIL
+        msg['To'] = to_email
+        msg['Subject'] = subject
+        
+        body = MIMEText(body_text, 'plain')
+        msg.attach(body)
+        
+        if excel_attachment:
+            part = MIMEBase('application', 'octet-stream')
+            part.set_payload(excel_attachment.read())
+            encoders.encode_base64(part)
+            part.add_header('Content-Disposition', f'attachment; filename={filename}')
+            msg.attach(part)
+        
+        with smtplib.SMTP('smtp.gmail.com', 587) as server:
+            server.starttls()
+            server.login(SENDER_EMAIL, SENDER_PASSWORD)
+            server.send_message(msg)
+        
+        print(f"✅ Email sent to {to_email}")
+        return True
+        
+    except Exception as e:
+        logging.exception(f"Failed to send email: {e}")
+        print(f"❌ Email error: {e}")
+        return False
+
+# -----------------------------------------------------------
+# 📊 SUBSCRIPTION MANAGEMENT (V5.0)
+# -----------------------------------------------------------
+
+def check_subscription(business):
+    """
+    Check if business subscription is active.
+    Returns: (is_active, status_message)
+    """
+    subscription = business.get('subscription', {})
+    status = subscription.get('status', 'trial')
+    expiry_date_str = subscription.get('expiry_date')
+    grace_until_str = subscription.get('grace_until')
+    
+    if status == 'active':
+        if expiry_date_str:
+            try:
+                expiry_date = datetime.fromisoformat(expiry_date_str).date()
+                if datetime.now().date() > expiry_date:
+                    return False, "Subscription expired. Please renew to continue using Vetta services."
+                days_left = (expiry_date - datetime.now().date()).days
+                if days_left <= 7:
+                    return True, f"Subscription expires in {days_left} days. Please renew soon."
+            except:
+                pass
+        return True, "Active"
+    
+    elif status == 'grace':
+        if grace_until_str:
+            try:
+                grace_until = datetime.fromisoformat(grace_until_str).date()
+                if datetime.now().date() > grace_until:
+                    return False, "Grace period ended. Please renew your subscription."
+                days_left = (grace_until - datetime.now().date()).days
+                return True, f"Grace period - {days_left} days remaining to renew."
+            except:
+                pass
+        return False, "Subscription in grace period. Please renew."
+    
+    elif status == 'trial':
+        if expiry_date_str:
+            try:
+                expiry_date = datetime.fromisoformat(expiry_date_str).date()
+                if datetime.now().date() > expiry_date:
+                    return False, "Trial period ended. Please subscribe to continue."
+                days_left = (expiry_date - datetime.now().date()).days
+                return True, f"Trial - {days_left} days remaining."
+            except:
+                pass
+        return True, "Trial period"
+    
+    return False, "Subscription expired. Contact Vetta support."
+
+def update_subscription(business_phone, plan, duration_days, payment_reference=None):
+    """
+    Update business subscription details.
+    """
+    if business_phone not in BUSINESSES:
+        return False
+    
+    business = BUSINESSES[business_phone]
+    now = datetime.now()
+    expiry_date = now + timedelta(days=duration_days)
+    
+    if 'subscription' not in business:
+        business['subscription'] = {}
+    
+    business['subscription'].update({
+        'plan': plan,
+        'status': 'active',
+        'started_at': now.isoformat(),
+        'expiry_date': expiry_date.date().isoformat(),
+        'last_payment_at': now.isoformat(),
+        'payment_reference': payment_reference or f"REF-{now.strftime('%Y%m%d%H%M%S')}",
+        'grace_until': None
+    })
+    
+    save_businesses(BUSINESSES)
+    print(f"✅ Subscription updated for {business_phone}: {plan} - {duration_days} days")
+    return True
+
+# -----------------------------------------------------------
+# 📈 METRICS AGGREGATION (V5.0)
+# -----------------------------------------------------------
+
+def get_metrics_range(business_phone, start_date, end_date):
+    """
+    Aggregate metrics across a date range.
+    Returns: Dictionary with aggregated metrics (unique_customers as count)
+    """
+    if business_phone not in METRICS_HISTORY:
+        return {
+            'total_messages': 0,
+            'unique_customers': 0,
+            'payments_verified': 0,
+            'unattended_chats': 0,
+            'alerts_triggered': 0
+        }
+    
+    aggregated = {
+        'total_messages': 0,
+        'unique_customers_set': set(),
+        'payments_verified': 0,
+        'unattended_chats': 0,
+        'alerts_triggered': 0
+    }
+    
+    history = METRICS_HISTORY[business_phone]
+    
+    current = start_date
+    while current <= end_date:
+        date_key = current.isoformat()
+        if date_key in history:
+            day_data = history[date_key]
+            aggregated['total_messages'] += day_data.get('total_messages', 0)
+            aggregated['payments_verified'] += day_data.get('payments_verified', 0)
+            aggregated['unattended_chats'] += day_data.get('unattended_chats', 0)
+            aggregated['alerts_triggered'] += day_data.get('alerts_triggered', 0)
+            
+            customers = day_data.get('unique_customers', [])
+            if isinstance(customers, list):
+                aggregated['unique_customers_set'].update(customers)
+        
+        current += timedelta(days=1)
+    
+    return {
+        'total_messages': aggregated['total_messages'],
+        'unique_customers': len(aggregated['unique_customers_set']),
+        'payments_verified': aggregated['payments_verified'],
+        'unattended_chats': aggregated['unattended_chats'],
+        'alerts_triggered': aggregated['alerts_triggered']
+    }
+
+def ensure_business_defaults(business):
+    """
+    Ensure business has all required default settings.
+    """
+    if 'report_settings' not in business:
+        business['report_settings'] = {
+            'channel': 'whatsapp',
+            'email': business.get('owner_email'),
+            'auto_send': {
+                'daily': True,
+                'weekly': False,
+                'monthly': False
+            }
+        }
+    
+    if 'subscription' not in business:
+        now = datetime.now()
+        trial_end = now + timedelta(days=14)
+        business['subscription'] = {
+            'plan': 'trial',
+            'status': 'trial',
+            'started_at': now.isoformat(),
+            'expiry_date': trial_end.date().isoformat(),
+            'last_payment_at': None,
+            'payment_reference': None,
+            'grace_until': None
+        }
+    
+    return business
 
 # -----------------------------------------------------------
 # 🔍 FRAUD DETECTION (V5.0 - Twilio)
@@ -354,35 +649,34 @@ def log_to_google_sheet(data):
     except Exception as e:
         logging.error(f"Google Sheets error: {e}")
 
-def generate_daily_report(business, business_phone):
-    try:
-        reset_metrics_if_needed(business_phone)
-        metrics = DAILY_METRICS[business_phone]
-        business_name = business.get('business_name', 'Unknown')
-        staff_name = business.get('staff_name', 'Unknown')
-        owner_phone = business.get('owner_phone')
-
-        if not owner_phone:
-            return False
-
-        unique_customers = len(metrics['unique_customers'])
-
-        status_line = "✅ All clear - no suspicious activity detected"
-        if metrics['alerts_triggered'] > 0:
-            status_line = f"⚠️ {metrics['alerts_triggered']} fraud alert(s) triggered today. Review your alerts."
-
-        report = f"""📊 *VETTA DAILY REPORT*
+def prepare_report_payload(business, metrics, report_type='daily'):
+    """
+    Prepare report payload with text and Excel for any report period.
+    Returns: {'text': str, 'excel': BytesIO or None, 'subject': str}
+    """
+    business_name = business.get('business_name', 'Unknown')
+    staff_name = business.get('staff_name', 'Unknown')
+    
+    unique_customers = metrics.get('unique_customers', 0)
+    if isinstance(unique_customers, set):
+        unique_customers = len(unique_customers)
+    
+    status_line = "✅ All clear - no suspicious activity detected"
+    if metrics.get('alerts_triggered', 0) > 0:
+        status_line = f"⚠️ {metrics['alerts_triggered']} fraud alert(s) triggered. Review your alerts."
+    
+    report_text = f"""📊 *VETTA {report_type.upper()} REPORT*
 
 Business: {business_name}
 Staff/Line: {staff_name}
 Date: {datetime.now().strftime('%B %d, %Y')}
 
-📈 *Today's Activity:*
-• Total Messages: {metrics['total_messages']}
+📈 *{report_type.capitalize()} Activity:*
+• Total Messages: {metrics.get('total_messages', 0)}
 • Unique Customers: {unique_customers}
-• Payments Verified: {metrics['payments_verified']}
-• Unattended Chats: {metrics['unattended_chats']}
-• *Fraud Alerts:* {metrics['alerts_triggered']}
+• Payments Verified: {metrics.get('payments_verified', 0)}
+• Unattended Chats: {metrics.get('unattended_chats', 0)}
+• *Fraud Alerts:* {metrics.get('alerts_triggered', 0)}
 
 💰 *Status:*
 {status_line}
@@ -390,13 +684,99 @@ Date: {datetime.now().strftime('%B %d, %Y')}
 ---
 Vetta Monitoring System V5.0
 Reply #help for commands"""
+    
+    excel_buffer = create_excel_report(business, metrics, report_type)
+    
+    return {
+        'text': report_text,
+        'excel': excel_buffer,
+        'subject': f"Vetta {report_type.capitalize()} Report - {business_name}"
+    }
 
-        send_whatsapp_message(owner_phone, report)
-        print(f"📊 Daily report sent to {business_name} owner")
-        return True
+def send_report_via_preferences(business, payload, business_phone):
+    """
+    Send report via preferred channel (WhatsApp, Email, or Both).
+    """
+    report_settings = business.get('report_settings', {})
+    channel = report_settings.get('channel', 'whatsapp')
+    owner_phone = business.get('owner_phone')
+    owner_email = report_settings.get('email') or business.get('owner_email')
+    
+    success = False
+    
+    if channel in ['whatsapp', 'both']:
+        if owner_phone:
+            success = send_whatsapp_message(owner_phone, payload['text'])
+            if success:
+                print(f"✅ WhatsApp report sent to {owner_phone}")
+    
+    if channel in ['email', 'both']:
+        if owner_email:
+            if payload['excel']:
+                payload['excel'].seek(0)
+            email_success = send_email_report(
+                owner_email,
+                payload['subject'],
+                payload['text'],
+                payload['excel'],
+                f"{payload['subject'].replace(' ', '_')}.xlsx"
+            )
+            if email_success:
+                print(f"✅ Email report sent to {owner_email}")
+                success = True
+    
+    return success
+
+def generate_daily_report(business, business_phone):
+    """Generate and send daily report via preferred channel."""
+    try:
+        reset_metrics_if_needed(business_phone)
+        metrics = DAILY_METRICS[business_phone]
+        owner_phone = business.get('owner_phone')
+
+        if not owner_phone:
+            return False
+        
+        ensure_business_defaults(business)
+        payload = prepare_report_payload(business, metrics, 'daily')
+        return send_report_via_preferences(business, payload, business_phone)
 
     except Exception as e:
         logging.exception("Error generating daily report")
+        return False
+
+def generate_weekly_report(business, business_phone):
+    """Generate and send weekly report via preferred channel."""
+    try:
+        ensure_business_defaults(business)
+        archive_daily_metrics(business_phone)
+        
+        end_date = datetime.now().date()
+        start_date = end_date - timedelta(days=6)
+        
+        metrics = get_metrics_range(business_phone, start_date, end_date)
+        payload = prepare_report_payload(business, metrics, 'weekly')
+        return send_report_via_preferences(business, payload, business_phone)
+
+    except Exception as e:
+        logging.exception("Error generating weekly report")
+        return False
+
+def generate_monthly_report(business, business_phone):
+    """Generate and send monthly report via preferred channel."""
+    try:
+        ensure_business_defaults(business)
+        archive_daily_metrics(business_phone)
+        
+        end_date = datetime.now().date()
+        start_date = end_date - timedelta(days=29)
+        
+        metrics = get_metrics_range(business_phone, start_date, end_date)
+        payload = prepare_report_payload(business, metrics, 'monthly')
+        return send_report_via_preferences(business, payload, business_phone)
+
+    except Exception as e:
+        logging.exception("Error generating monthly report")
         return False
 
 # -----------------------------------------------------------
@@ -473,12 +853,38 @@ def webhook():
 
         if clean_customer_phone == owner_phone:
             command = message_text.strip().lower()
+            
+            ensure_business_defaults(business)
+            is_active, sub_message = check_subscription(business)
+            
+            if not is_active and command not in ['#subscription', '#help']:
+                expired_msg = f"""⚠️ *SUBSCRIPTION REQUIRED*
 
-            if command == '#dailyreport' or command == '#report':
+{sub_message}
+
+Reply #subscription for renewal details.
+Contact support: vetta.reports@gmail.com
+
+---
+Vetta Monitoring V5.0"""
+                send_whatsapp_message(owner_phone, expired_msg)
+                return jsonify(success=True), 200
+
+            if command in ['#dailyreport', '#report', '#daily']:
                 generate_daily_report(business, business_phone)
+                return jsonify(success=True), 200
+            
+            elif command == '#weekly' or command == '#weeklyreport':
+                generate_weekly_report(business, business_phone)
+                return jsonify(success=True), 200
+            
+            elif command == '#monthly' or command == '#monthlyreport':
+                generate_monthly_report(business, business_phone)
                 return jsonify(success=True), 200
 
             elif command == '#status':
+                report_settings = business.get('report_settings', {})
+                channel = report_settings.get('channel', 'whatsapp')
                 status_msg = f"""📊 *VETTA STATUS*
 
 Business: {business.get('business_name')}  
@@ -491,26 +897,82 @@ Status: ✅ Active & Monitoring
 • Safe Payments: {DAILY_METRICS[business_phone]['payments_verified']}
 • Unique Customers: {len(DAILY_METRICS[business_phone]['unique_customers'])}
 
+*Settings:*
+• Report Delivery: {channel.upper()}
+• Subscription: {sub_message}
+
 All systems operational 🛡️
 Powered by Twilio (V5.0)
 
-Commands: #report #status #help"""
+Commands: #help for full list"""
                 send_whatsapp_message(owner_phone, status_msg)
+                return jsonify(success=True), 200
+            
+            elif command == '#subscription':
+                subscription = business.get('subscription', {})
+                plan = subscription.get('plan', 'trial')
+                status = subscription.get('status', 'trial')
+                expiry = subscription.get('expiry_date', 'N/A')
+                
+                sub_msg = f"""📋 *SUBSCRIPTION DETAILS*
+
+Plan: {plan.upper()}
+Status: {status.upper()}
+Expiry Date: {expiry}
+
+{sub_message}
+
+To renew or upgrade:
+📧 Email: vetta.reports@gmail.com
+💬 WhatsApp: +234 705 336 7539
+
+---
+Vetta Monitoring V5.0"""
+                send_whatsapp_message(owner_phone, sub_msg)
+                return jsonify(success=True), 200
+            
+            elif command == '#settings':
+                report_settings = business.get('report_settings', {})
+                channel = report_settings.get('channel', 'whatsapp')
+                email = report_settings.get('email', 'Not set')
+                auto_send = report_settings.get('auto_send', {})
+                
+                settings_msg = f"""⚙️ *REPORT SETTINGS*
+
+*Delivery Channel:* {channel.upper()}
+*Email Address:* {email}
+
+*Auto-Send Reports:*
+• Daily: {'✅' if auto_send.get('daily') else '❌'}
+• Weekly: {'✅' if auto_send.get('weekly') else '❌'}
+• Monthly: {'✅' if auto_send.get('monthly') else '❌'}
+
+To change settings, contact support:
+📧 vetta.reports@gmail.com
+
+---
+Vetta Monitoring V5.0"""
+                send_whatsapp_message(owner_phone, settings_msg)
                 return jsonify(success=True), 200
 
             elif command == '#help':
                 help_msg = f"""💡 *VETTA COMMANDS*
 
-*Owner Commands:*
-• #report - Get today's summary
-• #status - System status check
-• #help - Show this menu
+*Reports:*
+• #daily - Today's summary
+• #weekly - Last 7 days report
+• #monthly - Last 30 days report
+
+*Information:*
+• #status - System & stats
+• #subscription - Plan details
+• #settings - Report preferences
 
 *Auto Features:*
-• Instant fraud alerts
+• Instant fraud alerts 🚨
 • Unauthorized account detection
-• Daily activity tracking
-• Safe payment verification
+• Payment verification ✅
+• Excel email reports 📊
 
 Questions? Reply "support"  
 
