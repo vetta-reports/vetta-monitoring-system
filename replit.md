@@ -109,7 +109,7 @@ Preferred communication style: Simple, everyday language.
 - Monthly: Sent when ≥30 days since last send
 
 **APScheduler Jobs (Optional):**
-- Daily: 9:00 AM every day
+- Daily: 8:00 PM every day
 - Weekly: Monday 9:00 AM
 - Monthly: 1st of month 9:00 AM
 - Enable with: `ENABLE_SCHEDULER=true` environment variable

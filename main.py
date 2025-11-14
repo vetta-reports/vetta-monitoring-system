@@ -1405,7 +1405,7 @@ Powered by Twilio 🛡️""".format(
                     <input name="bank_name" placeholder="e.g., UBA, GTBank, Access Bank" required>
 
                     <label>Account Number *</label>
-                    <input name="account_number" type="text" pattern="[0-9]{10}" title="Enter exactly 10 digits" inputmode="numeric" placeholder="10 digits (e.g., 1234567890)" required>
+                    <input name="account_number" type="text" maxlength="10" inputmode="numeric" placeholder="10 digits (e.g., 1234567890)" required>
 
                     <label>Account Name *</label>
                     <input name="account_name" placeholder="e.g., JOHN DOE" required>
@@ -1763,9 +1763,9 @@ def init_scheduler():
         
         scheduler.add_job(
             func=scheduled_report_job,
-            trigger=CronTrigger(hour=9, minute=0),
+            trigger=CronTrigger(hour=20, minute=0),
             id='daily_reports',
-            name='Send daily reports at 9:00 AM',
+            name='Send daily reports at 8:00 PM',
             replace_existing=True
         )
         
@@ -1787,7 +1787,7 @@ def init_scheduler():
         
         scheduler.start()
         print("✅ APScheduler ENABLED - Background jobs scheduled")
-        print("   • Daily: 9:00 AM")
+        print("   • Daily: 8:00 PM")
         print("   • Weekly: Monday 9:00 AM")
         print("   • Monthly: 1st of month 9:00 AM")
         
