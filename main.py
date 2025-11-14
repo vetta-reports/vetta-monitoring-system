@@ -447,7 +447,7 @@ def ensure_business_defaults(business):
     
     if 'subscription' not in business:
         now = datetime.now()
-        trial_end = now + timedelta(days=14)
+        trial_end = now + timedelta(days=30)
         business['subscription'] = {
             'plan': 'trial',
             'status': 'trial',
