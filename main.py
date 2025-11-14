@@ -6,16 +6,15 @@ from threading import Lock
 import shutil
 
 # -----------------------------------------------------------
-# 🔧 CONFIGURATION - VETTA V3.8 (FINAL FRAUD LOGIC FIX)
+# 🔧 CONFIGURATION - VETTA V5.0 (Twilio WhatsApp Integration)
 # -----------------------------------------------------------
 app = Flask(__name__)
 
 # Load configuration from Environment Variables (Replit Secrets)
 ADMIN_PHONE = os.getenv("ADMIN_PHONE") 
-DIALOG_360_API_KEY = os.getenv("DIALOG_360_API_KEY")
-
-VETTA_SANDBOX_PHONE = "4930609859535" 
-DIALOG_360_BASE_URL = os.getenv("DIALOG_360_BASE_URL", "https://waba-sandbox.360dialog.io")
+TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
+TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
+TWILIO_WHATSAPP_NUMBER = os.getenv("TWILIO_WHATSAPP_NUMBER")
 
 # General Settings
 VERIFY_TOKEN = "vetta_verify_token"
@@ -107,53 +106,56 @@ DAILY_METRICS = defaultdict(lambda: {
 })
 
 # -----------------------------------------------------------
-# 📱 360DIALOG WHATSAPP FUNCTIONS 
+# 📱 TWILIO WHATSAPP FUNCTIONS 
 # -----------------------------------------------------------
 
-def send_360dialog_message(phone, text):
+def send_twilio_whatsapp_message(phone, text):
     """
-    Send WhatsApp message via 360dialog API using D360-API-KEY header.
+    Send WhatsApp message via Twilio API.
     """
-    if not DIALOG_360_API_KEY:
-        print("❌ Missing DIALOG_360_API_KEY")
+    if not TWILIO_ACCOUNT_SID or not TWILIO_AUTH_TOKEN or not TWILIO_WHATSAPP_NUMBER:
+        print("❌ Missing Twilio credentials")
         return False
 
     try:
-        url = f"{DIALOG_360_BASE_URL}/v1/messages"
+        from requests.auth import HTTPBasicAuth
+        
+        url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_ACCOUNT_SID}/Messages.json"
 
-        headers = {
-            "D360-API-KEY": DIALOG_360_API_KEY, 
-            "Content-Type": "application/json"
-        }
-
+        # Clean phone number
         clean_phone = re.sub(r'\D', '', phone)
+        
+        # Twilio WhatsApp requires whatsapp: prefix
+        to_number = f"whatsapp:+{clean_phone}"
+        from_number = f"whatsapp:{TWILIO_WHATSAPP_NUMBER}"
 
         payload = {
-            "recipient_type": "individual",
-            "to": clean_phone,
-            "type": "text",
-            "text": {
-                "body": text
-            },
-            "messaging_product": "whatsapp"
+            "From": from_number,
+            "To": to_number,
+            "Body": text
         }
 
-        response = requests.post(url, headers=headers, json=payload, timeout=10)
+        response = requests.post(
+            url, 
+            data=payload,
+            auth=HTTPBasicAuth(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN),
+            timeout=10
+        )
 
         if response.status_code == 200 or response.status_code == 201:
-            print(f"✅ 360dialog message sent to {phone}")
+            print(f"✅ Twilio WhatsApp message sent to {phone}")
             return True
         else:
-            print(f"❌ 360dialog API error: {response.status_code} - {response.text}")
-            logging.error(f"360dialog send failed: {response.text}")
+            print(f"❌ Twilio API error: {response.status_code} - {response.text}")
+            logging.error(f"Twilio send failed: {response.text}")
             return False
 
     except Exception as e:
-        print(f"❌ send_360dialog_message error: {e}")
-        logging.exception("360dialog send exception")
+        print(f"❌ send_twilio_whatsapp_message error: {e}")
+        logging.exception("Twilio send exception")
         return False
 
-send_whatsapp_message = send_360dialog_message
+send_whatsapp_message = send_twilio_whatsapp_message
 
 def send_admin_notification(title, message):
     """Send notification to Vetta admin"""
@@ -164,12 +166,12 @@ def send_admin_notification(title, message):
     print(f"[ADMIN] {title}: {message}")
 
 # -----------------------------------------------------------
-# 🔍 FRAUD DETECTION (V3.8 - FINAL FIX)
+# 🔍 FRAUD DETECTION (V5.0 - Twilio)
 # -----------------------------------------------------------
 
 def detect_fraud(message, business, customer_phone):
     """
-    V3.8 LOGIC FIX:
+    V5.0 LOGIC:
     - If the 10-digit account number is approved, mark as SAFE (no alert)
     - Only trigger alert if the account number is NOT in approved list
     - This prevents false positives when customers don't include bank/name details
@@ -243,7 +245,7 @@ Message Preview: "{message_excerpt}"
 🔍 *Action Required:* Contact your staff immediately!
 
 ---
-Vetta Alert System (V3.8)""".format(
+Vetta Alert System (V5.0)""".format(
                 business_name=business_name,
                 staff_name=staff_name,
                 current_time=datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
@@ -257,12 +259,12 @@ Vetta Alert System (V3.8)""".format(
             send_whatsapp_message(owner_phone, alert_text)
 
         send_admin_notification(
-            "🚨 Fraud Detected (V3.8)",
+            "🚨 Fraud Detected (V5.0)",
             f"Business: {business_name}\nStaff: {staff_name}\nUnauthorized: {unauthorized_list}"
         )
 
         log_to_google_sheet({
-            "event_type": "fraud_alert_v38",
+            "event_type": "fraud_alert_v50",
             "business_name": business_name,
             "business_phone": business_phone,
             "details": {
@@ -386,7 +388,7 @@ Date: {datetime.now().strftime('%B %d, %Y')}
 {status_line}
 
 ---
-Vetta Monitoring System V3.8
+Vetta Monitoring System V5.0
 Reply #help for commands"""
 
         send_whatsapp_message(owner_phone, report)
@@ -398,89 +400,86 @@ Reply #help for commands"""
         return False
 
 # -----------------------------------------------------------
-# 💬 360DIALOG WEBHOOK (V3.7 - Stable)
+# 💬 TWILIO WEBHOOK (V5.0)
 # -----------------------------------------------------------
 
 @app.route("/webhook", methods=["GET", "POST"])
 def webhook():
-    """Handle 360dialog webhook and route message to correct business."""
+    """Handle Twilio WhatsApp webhook and route message to correct business."""
 
-    # Webhook verification (GET)
+    # Webhook verification (GET) - Twilio uses different verification
     if request.method == "GET":
-        token = request.args.get("hub.verify_token")
+        # Twilio doesn't use hub.verify_token, but keeping for compatibility
+        token = request.args.get("hub.verify_token") or request.args.get("verify_token")
         challenge = request.args.get("hub.challenge")
 
-        if not token:
-            token = request.args.get("verify_token")
-
-        if token == VERIFY_TOKEN:
+        if token == VERIFY_TOKEN and challenge:
             print("✅ Webhook verified!")
             return challenge
-        else:
-            print("❌ Invalid verify token")
-            return "Invalid verify token", 403
+        
+        # If no challenge, just return OK for Twilio
+        return "OK", 200
 
-    # Message processing (POST)
+    # Message processing (POST) - Twilio format
     try:
-        data = request.get_json()
+        data = request.form.to_dict()  # Twilio sends form data, not JSON
+        
+        # Twilio payload structure
+        from_number = data.get("From", "")  # whatsapp:+1234567890
+        to_number = data.get("To", "")      # whatsapp:+17124850910
+        message_text = data.get("Body", "")
+        
+        print(f"📥 Twilio webhook: From={from_number}, To={to_number}, Body={message_text[:50]}")
 
-        entry = data.get("entry", [{}])[0]
-        changes = entry.get("changes", [{}])[0]
-        value = changes.get("value", {})
+        # Extract phone numbers (remove whatsapp: prefix)
+        customer_phone = re.sub(r'\D', '', from_number)
+        to_business_phone = re.sub(r'\D', '', to_number)
 
-        to_business_phone = value.get("metadata", {}).get("display_phone_number", "")
+        if not customer_phone or not message_text:
+            return jsonify(success=True), 200
 
-        if to_business_phone:
-            to_business_phone = re.sub(r'\D', '', to_business_phone)
-
-        if not to_business_phone:
-            if not data.get("messages") and not data.get("statuses"):
-                return jsonify(success=True), 200
-
+        # Find business by matching the business_whatsapp field
+        business = None
+        business_phone = None
+        
+        for phone_key, biz in BUSINESSES.items():
+            biz_whatsapp = re.sub(r'\D', '', biz.get('business_whatsapp', ''))
+            if biz_whatsapp == to_business_phone:
+                business = biz
+                business_phone = phone_key
+                break
+        
+        if not business:
+            # Try fallback to first business
             if BUSINESSES:
-                to_business_phone = list(BUSINESSES.keys())[0]
-                print(f"⚠️ Fallback to first business: {to_business_phone}")
+                business_phone = list(BUSINESSES.keys())[0]
+                business = BUSINESSES[business_phone]
+                print(f"⚠️ Fallback to first business: {business_phone}")
             else:
                 print("⚠️ No business registered. Ignoring.")
                 return jsonify(success=True), 200
 
-        business = BUSINESSES.get(to_business_phone)
+        # Process the message
+        print(f"📩 Message for {business['business_name']} from {customer_phone}: {message_text[:50]}...")
 
-        if not business:
-            print(f"⚠️ Message for unregistered line: {to_business_phone}")
-            return jsonify(success=True), 200
+        # Update metrics
+        reset_metrics_if_needed(business_phone)
+        DAILY_METRICS[business_phone]['total_messages'] += 1
+        DAILY_METRICS[business_phone]['unique_customers'].add(customer_phone)
 
-        messages = value.get("messages", [])
-        business_phone = to_business_phone 
+        # Check for owner commands
+        owner_phone = business.get('owner_phone', '')
+        clean_customer_phone = re.sub(r'\D', '', customer_phone)
 
-        for message in messages:
-            customer_phone = message.get("from", "")
-            message_type = message.get("type", "")
+        if clean_customer_phone == owner_phone:
+            command = message_text.strip().lower()
 
-            if message_type != "text":
-                continue
+            if command == '#dailyreport' or command == '#report':
+                generate_daily_report(business, business_phone)
+                return jsonify(success=True), 200
 
-            message_text = message.get("text", {}).get("body", "")
-            print(f"📩 Message for {business['business_name']} from {customer_phone}: {message_text[:50]}...")
-
-            # Update metrics
-            reset_metrics_if_needed(business_phone)
-            DAILY_METRICS[business_phone]['total_messages'] += 1
-            DAILY_METRICS[business_phone]['unique_customers'].add(customer_phone)
-
-            # Check for owner commands
-            owner_phone = business.get('owner_phone', '')
-            clean_customer_phone = re.sub(r'\D', '', customer_phone)
-
-            if clean_customer_phone == owner_phone:
-                command = message_text.strip().lower()
-
-                if command == '#dailyreport' or command == '#report':
-                    generate_daily_report(business, business_phone)
-                    continue
-
-                elif command == '#status':
-                    status_msg = f"""📊 *VETTA STATUS*
+            elif command == '#status':
+                status_msg = f"""📊 *VETTA STATUS*
 
 Business: {business.get('business_name')}  
 Staff: {business.get('staff_name')}
@@ -493,14 +492,14 @@ Status: ✅ Active & Monitoring
 • Unique Customers: {len(DAILY_METRICS[business_phone]['unique_customers'])}
 
 All systems operational 🛡️
-Powered by 360dialog (V3.8)
+Powered by Twilio (V5.0)
 
 Commands: #report #status #help"""
-                    send_whatsapp_message(owner_phone, status_msg)
-                    continue
+                send_whatsapp_message(owner_phone, status_msg)
+                return jsonify(success=True), 200
 
-                elif command == '#help':
-                    help_msg = f"""💡 *VETTA COMMANDS*
+            elif command == '#help':
+                help_msg = f"""💡 *VETTA COMMANDS*
 
 *Owner Commands:*
 • #report - Get today's summary
@@ -516,12 +515,12 @@ Commands: #report #status #help"""
 Questions? Reply "support"  
 
 ---
-Vetta Monitoring V3.8"""
-                    send_whatsapp_message(owner_phone, help_msg)
-                    continue
+Vetta Monitoring V5.0"""
+                send_whatsapp_message(owner_phone, help_msg)
+                return jsonify(success=True), 200
 
-            # Check for fraud
-            detect_fraud(message_text, business, customer_phone)
+        # Check for fraud
+        detect_fraud(message_text, business, customer_phone)
 
         return jsonify(success=True), 200
 
@@ -539,7 +538,7 @@ def home():
     <!DOCTYPE html>
     <html>
     <head>
-        <title>Vetta Monitoring V3.8</title>
+        <title>Vetta Monitoring V5.0</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
             * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -604,8 +603,8 @@ def home():
             <div class="logo">🛡️</div>
             <h1>VETTA</h1>
             <p class="tagline">WhatsApp Monitoring & Risk Alert System</p>
-            <p class="version">Version 3.8 - Final Release</p>
-            <div class="badge">Powered by 360dialog</div>
+            <p class="version">Version 5.0 - Twilio Integration</p>
+            <div class="badge">Powered by Twilio</div>
 
             <div class="stats">
                 <div class="stat-number">{{ business_count }}</div>
@@ -623,7 +622,7 @@ def home():
 
 @app.route("/onboard", methods=["GET", "POST"])
 def onboard():
-    """Business onboarding (V3.8)"""
+    """Business onboarding (V5.0)"""
     if request.method == "POST":
         try:
             business_name = request.form.get("business_name", "").strip()
@@ -642,11 +641,12 @@ def onboard():
             if not re.match(r"^\d{10,15}$", business_phone):
                 return "❌ Invalid business phone (10-15 digits required)", 400
 
-            # Sandbox constraints
-            if business_phone != VETTA_SANDBOX_PHONE:
-                 return f"❌ For sandbox, Business WhatsApp must be: {VETTA_SANDBOX_PHONE}", 400
+            # Twilio WhatsApp number constraint
+            twilio_phone_clean = re.sub(r'\D', '', TWILIO_WHATSAPP_NUMBER) if TWILIO_WHATSAPP_NUMBER else ""
+            if business_phone != twilio_phone_clean:
+                return f"❌ Business WhatsApp must be your Twilio number: {TWILIO_WHATSAPP_NUMBER}", 400
             if owner_phone != ADMIN_PHONE:
-                 return f"❌ For sandbox, Owner Phone must be: {ADMIN_PHONE}", 400
+                return f"❌ Owner Phone must be: {ADMIN_PHONE}", 400
 
             # Validate account details
             if not bank_name or not account_name or not re.match(r"^\d{10}$", account_number):
@@ -676,7 +676,7 @@ def onboard():
 
             action = "registered" if is_new else "updated"
 
-            welcome_msg = """👋 *Welcome to VETTA V3.8!*
+            welcome_msg = """👋 *Welcome to VETTA V5.0!*
 
 Your business line has been successfully {action}.
 
@@ -699,7 +699,7 @@ Your business line has been successfully {action}.
 You'll receive instant alerts for any unauthorized accounts!
 
 ---
-Powered by 360dialog 🛡️""".format(
+Powered by Twilio 🛡️""".format(
                 action=action,
                 business_name=business_name,
                 staff_name=staff_name,
@@ -709,7 +709,7 @@ Powered by 360dialog 🛡️""".format(
             send_whatsapp_message(owner_phone, welcome_msg)
 
             send_admin_notification(
-                f"Business {action.title()} (V3.8)",
+                f"Business {action.title()} (V5.0)",
                 f"{business_name} ({staff_name})\nAccount: {approved_pattern}"
             )
 
@@ -728,6 +728,7 @@ Powered by 360dialog 🛡️""".format(
 
     # Display form
     admin_phone_display = ADMIN_PHONE if ADMIN_PHONE else "YOUR_VERIFIED_PHONE"
+    twilio_phone_display = TWILIO_WHATSAPP_NUMBER if TWILIO_WHATSAPP_NUMBER else "YOUR_TWILIO_NUMBER"
     return render_template_string(f"""<!DOCTYPE html><html>
     <head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -750,12 +751,12 @@ Powered by 360dialog 🛡️""".format(
     <body>
         <div class="form-container">
             <h2>📋 Register Business Line</h2>
-            <p style="color: #666; margin-bottom: 20px;">Version 3.8 - Simplified Fraud Detection</p>
+            <p style="color: #666; margin-bottom: 20px;">Version 5.0 - Twilio WhatsApp</p>
 
             <div class="notice">
-                <strong>⚠️ Sandbox Testing Notice:</strong><br>
+                <strong>⚠️ Configuration Notice:</strong><br>
                 • Owner Phone must be: <strong>{admin_phone_display}</strong><br>
-                • Business WhatsApp must be: <strong>{VETTA_SANDBOX_PHONE}</strong>
+                • Business WhatsApp must be: <strong>{twilio_phone_display}</strong>
             </div>
 
             <form method="POST">
@@ -766,7 +767,7 @@ Powered by 360dialog 🛡️""".format(
                 <input name="owner_phone" value="{admin_phone_display}" placeholder="{admin_phone_display}" required>
 
                 <label>Business WhatsApp Number *</label>
-                <input name="business_whatsapp" value="{VETTA_SANDBOX_PHONE}" placeholder="{VETTA_SANDBOX_PHONE}" required>
+                <input name="business_whatsapp" value="{twilio_phone_display}" placeholder="{twilio_phone_display}" required>
 
                 <label>Staff/Line Name *</label>
                 <input name="staff_name" placeholder="e.g., Tunde - Sales Line" required>
@@ -804,7 +805,7 @@ def status():
     <!DOCTYPE html>
     <html>
     <head>
-        <title>System Status - Vetta V3.8</title>
+        <title>System Status - Vetta V5.0</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta http-equiv="refresh" content="30">
         <style>
@@ -917,7 +918,7 @@ def status():
     <body>
         <div class="container">
             <h1>🛡️ System Status</h1>
-            <p class="version">Vetta V3.8 - Final Release</p>
+            <p class="version">Vetta V5.0 - Twilio Integration</p>
             <p style="text-align: center; color: #666; margin-bottom: 30px;">
                 <span class="status-indicator"></span>
                 All Systems Operational
@@ -991,7 +992,7 @@ def test():
     business = BUSINESSES[first_phone]
     owner_phone = business.get('owner_phone')
 
-    test_msg = f"""🧪 *VETTA V3.8 TEST*
+    test_msg = f"""🧪 *VETTA V5.0 TEST*
 
 Business: {business.get('business_name')}
 Staff: {business.get('staff_name')}
@@ -1005,7 +1006,7 @@ Test Cases:
 2. Send unauthorized number → Alert triggered
 
 ---
-Vetta V3.8 Test System"""
+Vetta V5.0 Test System"""
 
     success = send_whatsapp_message(owner_phone, test_msg)
 
@@ -1020,10 +1021,10 @@ def health():
     """Health check endpoint"""
     return jsonify({
         "status": "healthy",
-        "version": "3.8",
+        "version": "5.0",
         "businesses": len(BUSINESSES),
         "timestamp": datetime.now().isoformat(),
-        "api_configured": bool(DIALOG_360_API_KEY),
+        "twilio_configured": bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_WHATSAPP_NUMBER),
         "admin_phone_set": bool(ADMIN_PHONE)
     })
 
@@ -1034,22 +1035,22 @@ def health():
 if __name__ == "__main__":
     if not ADMIN_PHONE:
         print("!!! FATAL: ADMIN_PHONE not set in Secrets !!!")
-    if not DIALOG_360_API_KEY:
-        print("!!! FATAL: DIALOG_360_API_KEY not set in Secrets !!!")
+    if not TWILIO_ACCOUNT_SID or not TWILIO_AUTH_TOKEN or not TWILIO_WHATSAPP_NUMBER:
+        print("!!! FATAL: Twilio credentials not complete in Secrets !!!")
 
     print("=" * 60)
-    print("🚀 VETTA WHATSAPP MONITORING SYSTEM V3.8")
-    print("   Final Release - Simplified Fraud Detection")
+    print("🚀 VETTA WHATSAPP MONITORING SYSTEM V5.0")
+    print("   Twilio WhatsApp Integration")
     print("=" * 60)
     print(f"📊 Business lines loaded: {len(BUSINESSES)}")
-    print(f"✅ 360dialog API configured")
-    print(f"✅ Sandbox Number: {VETTA_SANDBOX_PHONE}")
+    print(f"✅ Twilio API configured")
+    print(f"✅ Twilio WhatsApp Number: {TWILIO_WHATSAPP_NUMBER}")
     print(f"✅ Verified Phone: {ADMIN_PHONE}")
     print("=" * 60)
-    print("🎯 V3.8 Changes:")
-    print("   • Simplified fraud detection (account number only)")
-    print("   • Eliminated false positives")
-    print("   • Added safe payment tracking")
+    print("🎯 V5.0 Features:")
+    print("   • Migrated to Twilio WhatsApp API")
+    print("   • Real-time fraud detection")
+    print("   • Automated alerts and reporting")
     print("=" * 60)
 
     app.run(host="0.0.0.0", port=5000, debug=False)
