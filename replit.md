@@ -1,8 +1,23 @@
-# Vetta WhatsApp Business Management System
+# Vetta WhatsApp Business Management System - V5.0
 
 ## Overview
 
-Vetta is a WhatsApp-based business management platform that enables businesses to onboard staff, track orders, manage payments through a wallet system, and receive automated reports. The system integrates with WhatsApp via Twilio's API to provide conversational interfaces for business operations including staff onboarding, account verification, payment processing, and order tracking.
+Vetta is a WhatsApp-based business management platform that enables businesses to onboard staff, track orders, manage payments through a wallet system, and receive automated reports. The system integrates with WhatsApp via Twilio's API to provide conversational interfaces for business operations including staff onboarding, account verification, payment processing, order tracking, and comprehensive reporting with Excel attachments.
+
+## Recent Changes (V5.0 - November 2025)
+
+### Major Features Added
+1. **Email Reporting with Excel Attachments** - Automated Excel report generation with professional formatting, sent via email
+2. **Weekly & Monthly Reports** - Aggregated reports covering 7-day and 30-day periods with customer de-duplication
+3. **Flexible Report Delivery** - Businesses can choose WhatsApp, Email, or Both for report delivery
+4. **Subscription Management** - Trial/Active/Grace/Expired status tracking with expiry enforcement
+5. **Enhanced Commands** - New commands: #weekly, #monthly, #subscription, #settings
+
+### Technical Improvements
+- Migrated from 360dialog to Twilio WhatsApp API for improved reliability
+- Added openpyxl for Excel workbook generation with formatting
+- Implemented metrics aggregation across date ranges
+- Added business-level report preferences and subscription data structures
 
 ## User Preferences
 
@@ -92,13 +107,14 @@ Preferred communication style: Simple, everyday language.
    - Used for order/business data export to spreadsheets
 
 3. **Gmail SMTP Server**
-   - Purpose: Email report delivery
-   - Configuration: Sender email and app-specific password
-   - Currently uses hardcoded credentials (`vetta.reports@gmail.com`)
+   - Purpose: Email report delivery with Excel attachments
+   - Configuration: Sender email and app-specific password (via environment variables)
+   - Used for email-based report delivery option
 
 ### Python Package Dependencies
 - **Flask 2.3.0** - Web framework for webhook endpoints
 - **requests 2.31.0** - HTTP client for external API calls (Twilio, Google Sheets)
+- **openpyxl 3.1.5** - Excel file generation with formatting for email reports
 - **gunicorn 21.2.0** - Production WSGI server for deployment
 
 ### Environment Configuration
@@ -106,6 +122,8 @@ Required secrets (configured via Replit Secrets):
 - `TWILIO_ACCOUNT_SID` - Twilio account identifier
 - `TWILIO_AUTH_TOKEN` - Twilio API authentication
 - `TWILIO_WHATSAPP_NUMBER` - Registered WhatsApp business number
+- `SENDER_EMAIL` - Gmail address for sending email reports (vetta.reports@gmail.com)
+- `SENDER_PASSWORD` - Gmail app-specific password for SMTP authentication
 - `ADMIN_PHONE` - System administrator WhatsApp number
 - `SHEET_WEBHOOK_URL` - Google Sheets integration endpoint (optional)
 - `ADMIN_API_KEY` - Authentication for administrative API endpoints
