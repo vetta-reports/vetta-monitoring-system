@@ -477,13 +477,16 @@ def ensure_business_defaults(business):
 def check_and_send_pending_reports(business_phone, business):
     """
     Check if any reports are due and send them automatically.
-    Returns: dict with sent report types
+    IMPORTANT: This function modifies business data and must be called
+    with proper locking to prevent concurrent modification issues.
+    
+    Returns: dict with sent report types and status
     """
     ensure_business_defaults(business)
     
     is_active, _ = check_subscription(business)
     if not is_active:
-        return {'sent': [], 'reason': 'Subscription inactive'}
+        return {'sent': [], 'reason': 'Subscription inactive', 'success': False}
     
     report_settings = business.get('report_settings', {})
     auto_send = report_settings.get('auto_send', {})
@@ -492,22 +495,30 @@ def check_and_send_pending_reports(business_phone, business):
     now = datetime.now()
     today = now.date()
     sent_reports = []
+    errors = []
     
     try:
         if auto_send.get('daily', True):
             last_daily = last_sent.get('daily')
+            should_send = False
+            
             if last_daily:
                 last_daily_date = datetime.fromisoformat(last_daily).date()
-                if last_daily_date < today:
+                should_send = last_daily_date < today
+            else:
+                should_send = True
+            
+            if should_send:
+                try:
                     if generate_daily_report(business, business_phone):
                         business['last_report_sent']['daily'] = now.isoformat()
                         sent_reports.append('daily')
                         print(f"📊 Auto-sent daily report for {business.get('business_name')}")
-            else:
-                if generate_daily_report(business, business_phone):
-                    business['last_report_sent']['daily'] = now.isoformat()
-                    sent_reports.append('daily')
-                    print(f"📊 Auto-sent first daily report for {business.get('business_name')}")
+                    else:
+                        errors.append('daily_send_failed')
+                except Exception as e:
+                    errors.append(f'daily_error: {str(e)}')
+                    logging.exception(f"Daily report error for {business.get('business_name')}: {e}")
         
         if auto_send.get('weekly', True):
             last_weekly = last_sent.get('weekly')
@@ -517,10 +528,16 @@ def check_and_send_pending_reports(business_phone, business):
                 days_since_weekly = (today - last_weekly_date).days
             
             if days_since_weekly >= 7:
-                if generate_weekly_report(business, business_phone):
-                    business['last_report_sent']['weekly'] = now.isoformat()
-                    sent_reports.append('weekly')
-                    print(f"📊 Auto-sent weekly report for {business.get('business_name')}")
+                try:
+                    if generate_weekly_report(business, business_phone):
+                        business['last_report_sent']['weekly'] = now.isoformat()
+                        sent_reports.append('weekly')
+                        print(f"📊 Auto-sent weekly report for {business.get('business_name')}")
+                    else:
+                        errors.append('weekly_send_failed')
+                except Exception as e:
+                    errors.append(f'weekly_error: {str(e)}')
+                    logging.exception(f"Weekly report error for {business.get('business_name')}: {e}")
         
         if auto_send.get('monthly', True):
             last_monthly = last_sent.get('monthly')
@@ -530,19 +547,32 @@ def check_and_send_pending_reports(business_phone, business):
                 days_since_monthly = (today - last_monthly_date).days
             
             if days_since_monthly >= 30:
-                if generate_monthly_report(business, business_phone):
-                    business['last_report_sent']['monthly'] = now.isoformat()
-                    sent_reports.append('monthly')
-                    print(f"📊 Auto-sent monthly report for {business.get('business_name')}")
+                try:
+                    if generate_monthly_report(business, business_phone):
+                        business['last_report_sent']['monthly'] = now.isoformat()
+                        sent_reports.append('monthly')
+                        print(f"📊 Auto-sent monthly report for {business.get('business_name')}")
+                    else:
+                        errors.append('monthly_send_failed')
+                except Exception as e:
+                    errors.append(f'monthly_error: {str(e)}')
+                    logging.exception(f"Monthly report error for {business.get('business_name')}: {e}")
         
-        if sent_reports:
-            save_businesses(BUSINESSES)
-        
-        return {'sent': sent_reports, 'reason': 'Success'}
+        return {
+            'sent': sent_reports,
+            'errors': errors,
+            'reason': 'Success' if not errors else 'Partial success',
+            'success': len(errors) == 0
+        }
     
     except Exception as e:
         logging.exception(f"Error in check_and_send_pending_reports: {e}")
-        return {'sent': sent_reports, 'reason': f'Error: {str(e)}'}
+        return {
+            'sent': sent_reports,
+            'errors': errors + [str(e)],
+            'reason': f'Error: {str(e)}',
+            'success': False
+        }
 
 # -----------------------------------------------------------
 # 🔍 FRAUD DETECTION (V5.0 - Twilio)
@@ -690,9 +720,18 @@ def archive_daily_metrics(business_phone):
         logging.error(f"Archive metrics error: {e}")
 
 def reset_metrics_if_needed(business_phone):
+    """
+    Reset metrics if we're on a new day.
+    Returns the pre-reset metrics snapshot for yesterday's report.
+    """
     today = datetime.now().date()
+    pre_reset_snapshot = None
 
     if business_phone not in DAILY_METRICS or DAILY_METRICS[business_phone]['last_reset'] != today:
+        if business_phone in DAILY_METRICS:
+            pre_reset_snapshot = DAILY_METRICS[business_phone].copy()
+            pre_reset_snapshot['unique_customers'] = set(pre_reset_snapshot.get('unique_customers', set()))
+        
         archive_daily_metrics(business_phone)
 
         DAILY_METRICS[business_phone] = {
@@ -705,6 +744,8 @@ def reset_metrics_if_needed(business_phone):
             'unattended_chats': 0
         }
         print(f"📊 Metrics reset for {business_phone}")
+    
+    return pre_reset_snapshot
 
 def log_to_google_sheet(data):
     if not SHEET_WEBHOOK_URL:
@@ -812,16 +853,55 @@ def send_report_via_preferences(business, payload, business_phone):
     return success
 
 def generate_daily_report(business, business_phone):
-    """Generate and send daily report via preferred channel."""
+    """
+    Generate and send daily report via preferred channel.
+    
+    CRITICAL: Reads yesterday's data from METRICS_HISTORY archive to avoid zero-data bug.
+    
+    Logic:
+    1. Calculate yesterday's date
+    2. Ensure reset has happened and data is archived (reset returns pre-reset snapshot)
+    3. Read yesterday's data from METRICS_HISTORY archive
+    4. If no archive exists, use the snapshot returned by reset
+    5. Send report with actual yesterday's data
+    """
     try:
-        reset_metrics_if_needed(business_phone)
-        metrics = DAILY_METRICS[business_phone]
         owner_phone = business.get('owner_phone')
-
         if not owner_phone:
             return False
         
         ensure_business_defaults(business)
+        
+        today = datetime.now().date()
+        yesterday = today - timedelta(days=1)
+        yesterday_str = yesterday.isoformat()
+        
+        pre_reset_snapshot = reset_metrics_if_needed(business_phone)
+        
+        if business_phone in METRICS_HISTORY and yesterday_str in METRICS_HISTORY[business_phone]:
+            archived = METRICS_HISTORY[business_phone][yesterday_str]
+            metrics = {
+                'date': archived.get('date', yesterday_str),
+                'total_messages': archived.get('total_messages', 0),
+                'unique_customers': set(archived.get('unique_customers', [])),
+                'alerts_triggered': archived.get('alerts_triggered', 0),
+                'payments_verified': archived.get('payments_verified', 0),
+                'unattended_chats': archived.get('unattended_chats', 0),
+                'last_reset': archived.get('last_reset', yesterday_str)
+            }
+        elif pre_reset_snapshot:
+            metrics = pre_reset_snapshot
+        else:
+            metrics = {
+                'date': yesterday,
+                'total_messages': 0,
+                'unique_customers': set(),
+                'alerts_triggered': 0,
+                'payments_verified': 0,
+                'unattended_chats': 0,
+                'last_reset': yesterday
+            }
+        
         payload = prepare_report_payload(business, metrics, 'daily')
         return send_report_via_preferences(business, payload, business_phone)
 
@@ -1067,9 +1147,6 @@ Vetta Monitoring V5.0"""
 
         # Check for fraud
         detect_fraud(message_text, business, customer_phone)
-        
-        # Auto-check and send pending reports (catch-up mechanism)
-        check_and_send_pending_reports(business_phone, business)
 
         return jsonify(success=True), 200
 
@@ -1582,9 +1659,11 @@ def health():
 def cron_send_reports():
     """
     Cron endpoint to automatically check and send pending reports for all businesses.
-    Can be triggered by Replit Cron Jobs or external schedulers.
+    Can be triggered by Replit Cron Jobs, APScheduler, or external schedulers.
     
     Usage: GET /cron/send-reports?api_key=YOUR_API_KEY
+    
+    This endpoint uses proper locking to prevent concurrent execution issues.
     """
     api_key = request.args.get('api_key')
     
@@ -1592,24 +1671,131 @@ def cron_send_reports():
         return jsonify({"error": "Invalid API key"}), 403
     
     if not BUSINESSES:
-        return jsonify({"status": "no_businesses", "message": "No businesses registered"}), 200
+        return jsonify({
+            "status": "no_businesses",
+            "message": "No businesses registered",
+            "timestamp": datetime.now().isoformat()
+        }), 200
     
-    results = {}
-    total_sent = 0
+    with data_lock:
+        results = {}
+        total_sent = 0
+        total_errors = 0
+        has_failures = False
+        
+        for business_phone, business in BUSINESSES.items():
+            try:
+                result = check_and_send_pending_reports(business_phone, business)
+                business_name = business.get('business_name', 'Unknown')
+                results[business_name] = result
+                total_sent += len(result.get('sent', []))
+                
+                if not result.get('success', False):
+                    has_failures = True
+                    total_errors += len(result.get('errors', []))
+            
+            except Exception as e:
+                business_name = business.get('business_name', 'Unknown')
+                results[business_name] = {
+                    'sent': [],
+                    'errors': [str(e)],
+                    'reason': f'Exception: {str(e)}',
+                    'success': False
+                }
+                has_failures = True
+                total_errors += 1
+                logging.exception(f"Error processing reports for {business_name}: {e}")
+        
+        if results:
+            save_businesses(BUSINESSES)
     
-    for business_phone, business in BUSINESSES.items():
-        result = check_and_send_pending_reports(business_phone, business)
-        business_name = business.get('business_name', 'Unknown')
-        results[business_name] = result
-        total_sent += len(result.get('sent', []))
+    status_code = 207 if has_failures else 200
     
     return jsonify({
-        "status": "success",
+        "status": "partial_success" if has_failures else "success",
         "timestamp": datetime.now().isoformat(),
         "total_businesses_checked": len(BUSINESSES),
         "total_reports_sent": total_sent,
+        "total_errors": total_errors,
+        "has_failures": has_failures,
         "details": results
-    })
+    }), status_code
+
+# -----------------------------------------------------------
+# 🕐 APSCHEDULER SETUP (Optional - for Always On deployments)
+# -----------------------------------------------------------
+
+def scheduled_report_job():
+    """
+    Job function called by APScheduler to send automatic reports.
+    Makes authenticated request to the cron endpoint.
+    """
+    try:
+        import requests
+        base_url = f"http://localhost:5000"
+        response = requests.get(
+            f"{base_url}/cron/send-reports",
+            params={'api_key': ADMIN_API_KEY},
+            timeout=60
+        )
+        if response.status_code in [200, 207]:
+            data = response.json()
+            print(f"✅ Scheduled job completed: {data.get('total_reports_sent', 0)} reports sent")
+        else:
+            print(f"⚠️ Scheduled job failed with status {response.status_code}")
+    except Exception as e:
+        logging.exception(f"Scheduled job error: {e}")
+
+scheduler = None
+ENABLE_SCHEDULER = os.getenv('ENABLE_SCHEDULER', 'false').lower() == 'true'
+
+def init_scheduler():
+    """Initialize APScheduler for automatic report sending (Always On only)"""
+    global scheduler
+    
+    if not ENABLE_SCHEDULER:
+        print("⏰ APScheduler DISABLED (use ENABLE_SCHEDULER=true for Always On)")
+        print("   Using external cron endpoint: /cron/send-reports")
+        return
+    
+    try:
+        scheduler = BackgroundScheduler()
+        
+        scheduler.add_job(
+            func=scheduled_report_job,
+            trigger=CronTrigger(hour=9, minute=0),
+            id='daily_reports',
+            name='Send daily reports at 9:00 AM',
+            replace_existing=True
+        )
+        
+        scheduler.add_job(
+            func=scheduled_report_job,
+            trigger=CronTrigger(day_of_week='mon', hour=9, minute=0),
+            id='weekly_reports',
+            name='Send weekly reports on Monday at 9:00 AM',
+            replace_existing=True
+        )
+        
+        scheduler.add_job(
+            func=scheduled_report_job,
+            trigger=CronTrigger(day=1, hour=9, minute=0),
+            id='monthly_reports',
+            name='Send monthly reports on 1st at 9:00 AM',
+            replace_existing=True
+        )
+        
+        scheduler.start()
+        print("✅ APScheduler ENABLED - Background jobs scheduled")
+        print("   • Daily: 9:00 AM")
+        print("   • Weekly: Monday 9:00 AM")
+        print("   • Monthly: 1st of month 9:00 AM")
+        
+        atexit.register(lambda: scheduler.shutdown())
+        
+    except Exception as e:
+        logging.exception(f"Failed to initialize scheduler: {e}")
+        print(f"⚠️ APScheduler initialization failed: {e}")
 
 # -----------------------------------------------------------
 # 🚀 STARTUP
@@ -1638,5 +1824,8 @@ if __name__ == "__main__":
     print("   • Email reports with Excel attachments")
     print("   • Subscription management")
     print("=" * 60)
-
+    
+    init_scheduler()
+    
+    print("=" * 60)
     app.run(host="0.0.0.0", port=5000, debug=False)
