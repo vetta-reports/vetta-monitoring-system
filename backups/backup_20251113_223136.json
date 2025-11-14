@@ -1,0 +1,28 @@
+{
+  "4930609859535": {
+    "business_name": "Adeola_modakeke",
+    "owner_phone": "2347053367539",
+    "business_whatsapp": "4930609859535",
+    "staff_name": "Precious_Sales",
+    "approved_accounts": [
+      "UNION BANK - ADEOLA STORES - 5679800061"
+    ],
+    "wallet": {
+      "balance": 35000.0,
+      "status": "active",
+      "payment_history": [
+        {
+          "amount": 25000.0,
+          "date": "2025-11-13T22:28:33.037229"
+        },
+        {
+          "amount": 10000.0,
+          "date": "2025-11-13T22:30:34.698051"
+        }
+      ],
+      "last_payment": "2025-11-13T22:30:34.698039"
+    },
+    "onboarded_date": "2025-11-13T22:21:53.615607",
+    "status": "active"
+  }
+}

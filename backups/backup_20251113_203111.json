@@ -1,0 +1,22 @@
+{
+  "4930609859535": {
+    "business_name": "Totef Legal",
+    "owner_phone": "2347053367539",
+    "owner_email": "toromadef@gmail.com",
+    "business_whatsapp": "4930609859535",
+    "staff_name": "Temmy_Sales",
+    "approved_accounts": [
+      "ACCESS BANK - TOTEF FASHION - 9023467815"
+    ],
+    "expected_orders": "low",
+    "report_preferences": {
+      "delivery_method": "both",
+      "frequency": "daily",
+      "email_reports": true,
+      "whatsapp_alerts": true,
+      "daily_summary_time": "20:00"
+    },
+    "onboarded_date": "2025-11-12T10:42:33.374623",
+    "status": "active"
+  }
+}
