@@ -7,17 +7,20 @@ Vetta is a WhatsApp-based business management platform that enables businesses t
 ## Recent Changes (V5.0 - November 2025)
 
 ### Major Features Added
-1. **Email Reporting with Excel Attachments** - Automated Excel report generation with professional formatting, sent via email
-2. **Weekly & Monthly Reports** - Aggregated reports covering 7-day and 30-day periods with customer de-duplication
-3. **Flexible Report Delivery** - Businesses can choose WhatsApp, Email, or Both for report delivery
-4. **Subscription Management** - Trial/Active/Grace/Expired status tracking with expiry enforcement
-5. **Enhanced Commands** - New commands: #weekly, #monthly, #subscription, #settings
+1. **AUTOMATIC Scheduled Reports** - Fully automatic daily/weekly/monthly reports with zero manual input required
+2. **Email Reporting with Excel Attachments** - Automated Excel report generation with professional formatting, sent via email
+3. **Weekly & Monthly Reports** - Aggregated reports covering 7-day and 30-day periods with customer de-duplication
+4. **Flexible Report Delivery** - Businesses can choose WhatsApp, Email, or Both for report delivery
+5. **Subscription Management** - Trial/Active/Grace/Expired status tracking with expiry enforcement
+6. **Enhanced Commands** - New commands: #weekly, #monthly, #subscription, #settings
 
 ### Technical Improvements
+- **Hybrid Scheduling System** - APScheduler + External Cron endpoint for reliable automatic report delivery
 - Migrated from 360dialog to Twilio WhatsApp API for improved reliability
 - Added openpyxl for Excel workbook generation with formatting
-- Implemented metrics aggregation across date ranges
+- Implemented metrics aggregation across date ranges with timestamp-based tracking
 - Added business-level report preferences and subscription data structures
+- Fixed critical zero-metrics bug using snapshot-before-reset pattern
 
 ## User Preferences
 
@@ -88,6 +91,36 @@ Preferred communication style: Simple, everyday language.
 **WhatsApp Alerts:** Real-time notifications via Twilio API  
 **Report Types:** Daily summaries, payment confirmations, system alerts
 
+### Automatic Scheduled Reports (V5.0)
+**Architecture:** Hybrid scheduling system for reliable zero-input automation  
+**Primary Trigger:** External cron endpoint `/cron/send-reports?api_key=XXX`  
+**Secondary Trigger:** APScheduler (optional, for Always On deployments)
+
+**Design Principles:**
+- **Timestamp-Based Idempotency:** Each business tracks `last_report_sent` for daily/weekly/monthly
+- **Zero-Metrics Bug Fix:** Reports read from METRICS_HISTORY archive, not live metrics (avoids reading zeros after reset)
+- **Snapshot-Before-Reset Pattern:** `reset_metrics_if_needed()` captures pre-reset data for first-run scenarios
+- **Webhook Protection:** No expensive I/O operations in webhook path (prevents 500 errors to Twilio)
+- **Full Transaction Locking:** Cron endpoint uses `data_lock` for concurrent safety
+
+**Report Scheduling Logic:**
+- Daily: Sent when `last_daily_sent` < today (reports yesterday's metrics)
+- Weekly: Sent when ≥7 days since last send
+- Monthly: Sent when ≥30 days since last send
+
+**APScheduler Jobs (Optional):**
+- Daily: 9:00 AM every day
+- Weekly: Monday 9:00 AM
+- Monthly: 1st of month 9:00 AM
+- Enable with: `ENABLE_SCHEDULER=true` environment variable
+
+**Implementation Details:**
+- Cron endpoint returns HTTP 200 (success) or 207 (partial failures)
+- All report types enabled by default (`auto_send: True`)
+- Reports respect subscription status (only active subscriptions)
+- Per-business error tracking with detailed failure reporting
+- Archive-first reading ensures historical data accuracy
+
 ### Error Handling & Resilience
 **Logging Strategy:** File-based error logging (`vetta_errors.log`)  
 **Data Recovery:** Automatic backup creation before modifications  
@@ -115,6 +148,7 @@ Preferred communication style: Simple, everyday language.
 - **Flask 2.3.0** - Web framework for webhook endpoints
 - **requests 2.31.0** - HTTP client for external API calls (Twilio, Google Sheets)
 - **openpyxl 3.1.5** - Excel file generation with formatting for email reports
+- **APScheduler 3.10.4** - Background job scheduling for automatic reports (optional)
 - **gunicorn 21.2.0** - Production WSGI server for deployment
 
 ### Environment Configuration
