@@ -12,6 +12,9 @@ from email import encoders
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 import io
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
+import atexit
 
 # -----------------------------------------------------------
 # 🔧 CONFIGURATION - VETTA V5.0 (Twilio WhatsApp Integration)
@@ -440,8 +443,8 @@ def ensure_business_defaults(business):
             'email': business.get('owner_email'),
             'auto_send': {
                 'daily': True,
-                'weekly': False,
-                'monthly': False
+                'weekly': True,
+                'monthly': True
             }
         }
     
@@ -458,7 +461,88 @@ def ensure_business_defaults(business):
             'grace_until': None
         }
     
+    if 'last_report_sent' not in business:
+        business['last_report_sent'] = {
+            'daily': None,
+            'weekly': None,
+            'monthly': None
+        }
+    
     return business
+
+# -----------------------------------------------------------
+# 🕐 AUTOMATIC SCHEDULED REPORTS (V5.0)
+# -----------------------------------------------------------
+
+def check_and_send_pending_reports(business_phone, business):
+    """
+    Check if any reports are due and send them automatically.
+    Returns: dict with sent report types
+    """
+    ensure_business_defaults(business)
+    
+    is_active, _ = check_subscription(business)
+    if not is_active:
+        return {'sent': [], 'reason': 'Subscription inactive'}
+    
+    report_settings = business.get('report_settings', {})
+    auto_send = report_settings.get('auto_send', {})
+    last_sent = business.get('last_report_sent', {})
+    
+    now = datetime.now()
+    today = now.date()
+    sent_reports = []
+    
+    try:
+        if auto_send.get('daily', True):
+            last_daily = last_sent.get('daily')
+            if last_daily:
+                last_daily_date = datetime.fromisoformat(last_daily).date()
+                if last_daily_date < today:
+                    if generate_daily_report(business, business_phone):
+                        business['last_report_sent']['daily'] = now.isoformat()
+                        sent_reports.append('daily')
+                        print(f"📊 Auto-sent daily report for {business.get('business_name')}")
+            else:
+                if generate_daily_report(business, business_phone):
+                    business['last_report_sent']['daily'] = now.isoformat()
+                    sent_reports.append('daily')
+                    print(f"📊 Auto-sent first daily report for {business.get('business_name')}")
+        
+        if auto_send.get('weekly', True):
+            last_weekly = last_sent.get('weekly')
+            days_since_weekly = 999
+            if last_weekly:
+                last_weekly_date = datetime.fromisoformat(last_weekly).date()
+                days_since_weekly = (today - last_weekly_date).days
+            
+            if days_since_weekly >= 7:
+                if generate_weekly_report(business, business_phone):
+                    business['last_report_sent']['weekly'] = now.isoformat()
+                    sent_reports.append('weekly')
+                    print(f"📊 Auto-sent weekly report for {business.get('business_name')}")
+        
+        if auto_send.get('monthly', True):
+            last_monthly = last_sent.get('monthly')
+            days_since_monthly = 999
+            if last_monthly:
+                last_monthly_date = datetime.fromisoformat(last_monthly).date()
+                days_since_monthly = (today - last_monthly_date).days
+            
+            if days_since_monthly >= 30:
+                if generate_monthly_report(business, business_phone):
+                    business['last_report_sent']['monthly'] = now.isoformat()
+                    sent_reports.append('monthly')
+                    print(f"📊 Auto-sent monthly report for {business.get('business_name')}")
+        
+        if sent_reports:
+            save_businesses(BUSINESSES)
+        
+        return {'sent': sent_reports, 'reason': 'Success'}
+    
+    except Exception as e:
+        logging.exception(f"Error in check_and_send_pending_reports: {e}")
+        return {'sent': sent_reports, 'reason': f'Error: {str(e)}'}
 
 # -----------------------------------------------------------
 # 🔍 FRAUD DETECTION (V5.0 - Twilio)
@@ -983,6 +1067,9 @@ Vetta Monitoring V5.0"""
 
         # Check for fraud
         detect_fraud(message_text, business, customer_phone)
+        
+        # Auto-check and send pending reports (catch-up mechanism)
+        check_and_send_pending_reports(business_phone, business)
 
         return jsonify(success=True), 200
 
@@ -1487,7 +1574,41 @@ def health():
         "businesses": len(BUSINESSES),
         "timestamp": datetime.now().isoformat(),
         "twilio_configured": bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_WHATSAPP_NUMBER),
-        "admin_phone_set": bool(ADMIN_PHONE)
+        "admin_phone_set": bool(ADMIN_PHONE),
+        "email_configured": bool(SENDER_EMAIL and SENDER_PASSWORD)
+    })
+
+@app.route("/cron/send-reports")
+def cron_send_reports():
+    """
+    Cron endpoint to automatically check and send pending reports for all businesses.
+    Can be triggered by Replit Cron Jobs or external schedulers.
+    
+    Usage: GET /cron/send-reports?api_key=YOUR_API_KEY
+    """
+    api_key = request.args.get('api_key')
+    
+    if api_key != ADMIN_API_KEY:
+        return jsonify({"error": "Invalid API key"}), 403
+    
+    if not BUSINESSES:
+        return jsonify({"status": "no_businesses", "message": "No businesses registered"}), 200
+    
+    results = {}
+    total_sent = 0
+    
+    for business_phone, business in BUSINESSES.items():
+        result = check_and_send_pending_reports(business_phone, business)
+        business_name = business.get('business_name', 'Unknown')
+        results[business_name] = result
+        total_sent += len(result.get('sent', []))
+    
+    return jsonify({
+        "status": "success",
+        "timestamp": datetime.now().isoformat(),
+        "total_businesses_checked": len(BUSINESSES),
+        "total_reports_sent": total_sent,
+        "details": results
     })
 
 # -----------------------------------------------------------
@@ -1508,11 +1629,14 @@ if __name__ == "__main__":
     print(f"✅ Twilio API configured")
     print(f"✅ Twilio WhatsApp Number: {TWILIO_WHATSAPP_NUMBER}")
     print(f"✅ Verified Phone: {ADMIN_PHONE}")
+    print(f"✅ Email configured: {bool(SENDER_EMAIL)}")
     print("=" * 60)
     print("🎯 V5.0 Features:")
     print("   • Migrated to Twilio WhatsApp API")
     print("   • Real-time fraud detection")
-    print("   • Automated alerts and reporting")
+    print("   • AUTOMATIC Daily/Weekly/Monthly Reports")
+    print("   • Email reports with Excel attachments")
+    print("   • Subscription management")
     print("=" * 60)
 
     app.run(host="0.0.0.0", port=5000, debug=False)
