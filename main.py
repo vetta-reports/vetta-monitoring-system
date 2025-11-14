@@ -134,17 +134,29 @@ def send_twilio_whatsapp_message(phone, text):
 
     try:
         from requests.auth import HTTPBasicAuth
-
+        
         url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_ACCOUNT_SID}/Messages.json"
 
-        # Clean phone number
+        # Clean phone number and format for WhatsApp
         clean_phone = re.sub(r'\D', '', phone)
-
-        # Twilio WhatsApp requires whatsapp: prefix
         to_number = f"whatsapp:+{clean_phone}"
-        from_number = TWILIO_WHATSAPP_NUMBER
+        
+        # Format From number correctly
+        from_number = TWILIO_WHATSAPP_NUMBER.strip()
+        
+        # Ensure whatsapp: prefix
         if not from_number.startswith('whatsapp:'):
-            from_number = f"whatsapp:{from_number}"
+            # If it already has +, use as-is
+            if from_number.startswith('+'):
+                from_number = f"whatsapp:{from_number}"
+            else:
+                # Add both whatsapp: and +
+                from_number = f"whatsapp:+{from_number}"
+        
+        # Debug log
+        print(f"📤 Sending via Twilio:")
+        print(f"   From: {from_number}")
+        print(f"   To: {to_number}")
 
         payload = {
             "From": from_number,
@@ -159,11 +171,12 @@ def send_twilio_whatsapp_message(phone, text):
             timeout=10
         )
 
-        if response.status_code == 200 or response.status_code == 201:
+        if response.status_code in [200, 201]:
             print(f"✅ Twilio WhatsApp message sent to {phone}")
             return True
         else:
-            print(f"❌ Twilio API error: {response.status_code} - {response.text}")
+            print(f"❌ Twilio API error: {response.status_code}")
+            print(f"   Response: {response.text}")
             logging.error(f"Twilio send failed: {response.text}")
             return False
 
@@ -195,17 +208,17 @@ def create_excel_report(business, metrics_data, report_type='daily'):
         wb = Workbook()
         ws = wb.active
         ws.title = f"{report_type.capitalize()} Report"
-
+        
         business_name = business.get('business_name', 'Unknown')
         staff_name = business.get('staff_name', 'Unknown')
-
+        
         header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
         header_font = Font(color="FFFFFF", bold=True, size=12)
-
+        
         ws['A1'] = f"VETTA {report_type.upper()} REPORT"
         ws['A1'].font = Font(bold=True, size=14)
         ws.merge_cells('A1:D1')
-
+        
         ws['A3'] = "Business:"
         ws['B3'] = business_name
         ws['A4'] = "Staff/Line:"
@@ -214,14 +227,14 @@ def create_excel_report(business, metrics_data, report_type='daily'):
         ws['B5'] = datetime.now().strftime('%B %d, %Y')
         ws['A6'] = "Report Type:"
         ws['B6'] = report_type.capitalize()
-
+        
         ws['A8'] = "Metric"
         ws['B8'] = "Value"
         ws['A8'].fill = header_fill
         ws['B8'].fill = header_fill
         ws['A8'].font = header_font
         ws['B8'].font = header_font
-
+        
         row = 9
         metrics_display = {
             'total_messages': 'Total Messages',
@@ -230,7 +243,7 @@ def create_excel_report(business, metrics_data, report_type='daily'):
             'unattended_chats': 'Unattended Chats',
             'alerts_triggered': 'Fraud Alerts Triggered'
         }
-
+        
         for key, label in metrics_display.items():
             value = metrics_data.get(key, 0)
             if isinstance(value, set):
@@ -238,7 +251,7 @@ def create_excel_report(business, metrics_data, report_type='daily'):
             ws[f'A{row}'] = label
             ws[f'B{row}'] = value
             row += 1
-
+        
         for column in ws.columns:
             max_length = 0
             column_letter = column[0].column_letter
@@ -251,12 +264,12 @@ def create_excel_report(business, metrics_data, report_type='daily'):
                     pass
             adjusted_width = min(max_length + 2, 50)
             ws.column_dimensions[column_letter].width = adjusted_width
-
+        
         excel_buffer = io.BytesIO()
         wb.save(excel_buffer)
         excel_buffer.seek(0)
         return excel_buffer
-
+        
     except Exception as e:
         logging.exception(f"Error creating Excel report: {e}")
         return None
@@ -268,35 +281,35 @@ def send_email_report(to_email, subject, body_text, excel_attachment=None, filen
     if not SENDER_EMAIL or not SENDER_PASSWORD:
         print("❌ Email credentials not configured")
         return False
-
+    
     if not to_email or '@' not in to_email:
         print("❌ Invalid email address")
         return False
-
+    
     try:
         msg = MIMEMultipart()
         msg['From'] = SENDER_EMAIL
         msg['To'] = to_email
         msg['Subject'] = subject
-
+        
         body = MIMEText(body_text, 'plain')
         msg.attach(body)
-
+        
         if excel_attachment:
             part = MIMEBase('application', 'octet-stream')
             part.set_payload(excel_attachment.read())
             encoders.encode_base64(part)
             part.add_header('Content-Disposition', f'attachment; filename={filename}')
             msg.attach(part)
-
+        
         with smtplib.SMTP('smtp.gmail.com', 587) as server:
             server.starttls()
             server.login(SENDER_EMAIL, SENDER_PASSWORD)
             server.send_message(msg)
-
+        
         print(f"✅ Email sent to {to_email}")
         return True
-
+        
     except Exception as e:
         logging.exception(f"Failed to send email: {e}")
         print(f"❌ Email error: {e}")
@@ -314,7 +327,7 @@ def check_subscription(business):
     subscription = business.get('subscription', {})
     status = subscription.get('status', 'trial')
     expiry_date_str = subscription.get('expiry_date')
-
+    
     if status == 'active':
         if expiry_date_str:
             try:
@@ -327,7 +340,7 @@ def check_subscription(business):
             except:
                 pass
         return True, "Active"
-
+    
     elif status == 'trial':
         if expiry_date_str:
             try:
@@ -339,7 +352,7 @@ def check_subscription(business):
             except:
                 pass
         return True, "Trial active"
-
+    
     return False, "Subscription expired"
 
 def ensure_business_defaults(business):
@@ -356,7 +369,7 @@ def ensure_business_defaults(business):
                 'monthly': True
             }
         }
-
+    
     if 'subscription' not in business:
         now = datetime.now()
         trial_end = now + timedelta(days=30)
@@ -366,14 +379,14 @@ def ensure_business_defaults(business):
             'started_at': now.isoformat(),
             'expiry_date': trial_end.date().isoformat(),
         }
-
+    
     if 'last_report_sent' not in business:
         business['last_report_sent'] = {
             'daily': None,
             'weekly': None,
             'monthly': None
         }
-
+    
     return business
 
 # -----------------------------------------------------------
@@ -392,7 +405,7 @@ def get_metrics_range(business_phone, start_date, end_date):
             'unattended_chats': 0,
             'alerts_triggered': 0
         }
-
+    
     aggregated = {
         'total_messages': 0,
         'unique_customers_set': set(),
@@ -400,9 +413,9 @@ def get_metrics_range(business_phone, start_date, end_date):
         'unattended_chats': 0,
         'alerts_triggered': 0
     }
-
+    
     history = METRICS_HISTORY[business_phone]
-
+    
     current = start_date
     while current <= end_date:
         date_key = current.isoformat()
@@ -412,13 +425,13 @@ def get_metrics_range(business_phone, start_date, end_date):
             aggregated['payments_verified'] += day_data.get('payments_verified', 0)
             aggregated['unattended_chats'] += day_data.get('unattended_chats', 0)
             aggregated['alerts_triggered'] += day_data.get('alerts_triggered', 0)
-
+            
             customers = day_data.get('unique_customers', [])
             if isinstance(customers, list):
                 aggregated['unique_customers_set'].update(customers)
-
+        
         current += timedelta(days=1)
-
+    
     return {
         'total_messages': aggregated['total_messages'],
         'unique_customers': len(aggregated['unique_customers_set']),
@@ -543,7 +556,7 @@ def reset_metrics_if_needed(business_phone):
         if business_phone in DAILY_METRICS:
             pre_reset_snapshot = DAILY_METRICS[business_phone].copy()
             pre_reset_snapshot['unique_customers'] = set(pre_reset_snapshot.get('unique_customers', set()))
-
+        
         archive_daily_metrics(business_phone)
 
         DAILY_METRICS[business_phone] = {
@@ -556,7 +569,7 @@ def reset_metrics_if_needed(business_phone):
             'unattended_chats': 0
         }
         print(f"📊 Metrics reset for {business_phone}")
-
+    
     return pre_reset_snapshot
 
 def prepare_report_payload(business, metrics, report_type='daily'):
@@ -565,15 +578,15 @@ def prepare_report_payload(business, metrics, report_type='daily'):
     """
     business_name = business.get('business_name', 'Unknown')
     staff_name = business.get('staff_name', 'Unknown')
-
+    
     unique_customers = metrics.get('unique_customers', 0)
     if isinstance(unique_customers, set):
         unique_customers = len(unique_customers)
-
+    
     status_line = "✅ All clear - no suspicious activity"
     if metrics.get('alerts_triggered', 0) > 0:
         status_line = f"⚠️ {metrics['alerts_triggered']} fraud alert(s) triggered"
-
+    
     report_text = f"""📊 *VETTA {report_type.upper()} REPORT*
 
 Business: {business_name}
@@ -593,9 +606,9 @@ Date: {datetime.now().strftime('%B %d, %Y')}
 ---
 Vetta V5.0 - Twilio
 Reply #help for commands"""
-
+    
     excel_buffer = create_excel_report(business, metrics, report_type)
-
+    
     return {
         'text': report_text,
         'excel': excel_buffer,
@@ -610,13 +623,13 @@ def send_report_via_preferences(business, payload, business_phone):
     channel = report_settings.get('channel', 'whatsapp')
     owner_phone = business.get('owner_phone')
     owner_email = report_settings.get('email') or business.get('owner_email')
-
+    
     success = False
-
+    
     if channel in ['whatsapp', 'both']:
         if owner_phone:
             success = send_whatsapp_message(owner_phone, payload['text'])
-
+    
     if channel in ['email', 'both']:
         if owner_email and payload['excel']:
             payload['excel'].seek(0)
@@ -629,7 +642,7 @@ def send_report_via_preferences(business, payload, business_phone):
             )
             if email_success:
                 success = True
-
+    
     return success
 
 def generate_daily_report(business, business_phone):
@@ -638,15 +651,15 @@ def generate_daily_report(business, business_phone):
         owner_phone = business.get('owner_phone')
         if not owner_phone:
             return False
-
+        
         ensure_business_defaults(business)
-
+        
         today = datetime.now().date()
         yesterday = today - timedelta(days=1)
         yesterday_str = yesterday.isoformat()
-
+        
         pre_reset_snapshot = reset_metrics_if_needed(business_phone)
-
+        
         if business_phone in METRICS_HISTORY and yesterday_str in METRICS_HISTORY[business_phone]:
             archived = METRICS_HISTORY[business_phone][yesterday_str]
             metrics = {
@@ -667,7 +680,7 @@ def generate_daily_report(business, business_phone):
                 'payments_verified': 0,
                 'unattended_chats': 0,
             }
-
+        
         payload = prepare_report_payload(business, metrics, 'daily')
         return send_report_via_preferences(business, payload, business_phone)
 
@@ -680,10 +693,10 @@ def generate_weekly_report(business, business_phone):
     try:
         ensure_business_defaults(business)
         archive_daily_metrics(business_phone)
-
+        
         end_date = datetime.now().date()
         start_date = end_date - timedelta(days=6)
-
+        
         metrics = get_metrics_range(business_phone, start_date, end_date)
         payload = prepare_report_payload(business, metrics, 'weekly')
         return send_report_via_preferences(business, payload, business_phone)
@@ -697,10 +710,10 @@ def generate_monthly_report(business, business_phone):
     try:
         ensure_business_defaults(business)
         archive_daily_metrics(business_phone)
-
+        
         end_date = datetime.now().date()
         start_date = end_date - timedelta(days=29)
-
+        
         metrics = get_metrics_range(business_phone, start_date, end_date)
         payload = prepare_report_payload(business, metrics, 'monthly')
         return send_report_via_preferences(business, payload, business_phone)
@@ -725,20 +738,20 @@ def webhook():
     try:
         # Twilio sends form data, NOT JSON
         data = request.form.to_dict()
-
+        
         # Log for debugging
         print(f"📥 Twilio webhook: {data}")
-
+        
         # Extract Twilio fields
         from_number = data.get("From", "")        # whatsapp:+2347055635507
         to_number = data.get("To", "")            # whatsapp:+2347055635507
         message_text = data.get("Body", "")
         message_sid = data.get("MessageSid", "")
-
+        
         # Clean phone numbers
         customer_phone = re.sub(r'\D', '', from_number)
         to_business_phone = re.sub(r'\D', '', to_number)
-
+        
         print(f"📩 From {customer_phone} to {to_business_phone}: {message_text[:50]}...")
 
         if not customer_phone or not message_text:
@@ -747,7 +760,7 @@ def webhook():
         # Find matching business
         business = None
         business_phone = None
-
+        
         for phone_key, biz in BUSINESSES.items():
             biz_whatsapp_clean = re.sub(r'\D', '', biz.get('business_whatsapp', ''))
             if biz_whatsapp_clean == to_business_phone:
@@ -755,13 +768,13 @@ def webhook():
                 business_phone = phone_key
                 print(f"✅ Matched: {biz.get('business_name')}")
                 break
-
+        
         # Fallback to first business
         if not business and BUSINESSES:
             business_phone = list(BUSINESSES.keys())[0]
             business = BUSINESSES[business_phone]
             print(f"⚠️ Fallback: {business.get('business_name')}")
-
+        
         if not business:
             print("❌ No business registered")
             return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200
@@ -773,26 +786,26 @@ def webhook():
 
         # Check if from owner (commands)
         owner_phone = re.sub(r'\D', '', business.get('owner_phone', ''))
-
+        
         if customer_phone == owner_phone:
             command = message_text.strip().lower()
-
+            
             ensure_business_defaults(business)
             is_active, sub_message = check_subscription(business)
-
+            
             # Handle commands
             if command in ['#report', '#daily', '#dailyreport']:
                 generate_daily_report(business, business_phone)
                 return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200
-
+            
             elif command in ['#weekly', '#weeklyreport']:
                 generate_weekly_report(business, business_phone)
                 return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200
-
+            
             elif command in ['#monthly', '#monthlyreport']:
                 generate_monthly_report(business, business_phone)
                 return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200
-
+            
             elif command == '#status':
                 status_msg = f"""📊 *VETTA STATUS*
 
@@ -812,13 +825,13 @@ Vetta V5.0 - Twilio
 Commands: #help"""
                 send_whatsapp_message(owner_phone, status_msg)
                 return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200
-
+            
             elif command == '#subscription':
                 subscription = business.get('subscription', {})
                 plan = subscription.get('plan', 'trial')
                 status = subscription.get('status', 'trial')
                 expiry = subscription.get('expiry_date', 'N/A')
-
+                
                 sub_msg = f"""📋 *SUBSCRIPTION DETAILS*
 
 Plan: {plan.upper()}
@@ -835,12 +848,12 @@ To renew:
 Vetta V5.0"""
                 send_whatsapp_message(owner_phone, sub_msg)
                 return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200
-
+            
             elif command == '#settings':
                 report_settings = business.get('report_settings', {})
                 channel = report_settings.get('channel', 'whatsapp')
                 email = report_settings.get('email', 'Not set')
-
+                
                 settings_msg = f"""⚙️ *REPORT SETTINGS*
 
 *Delivery:* {channel.upper()}
@@ -983,36 +996,46 @@ def home():
 
 @app.route("/onboard", methods=["GET", "POST"])
 def onboard():
-    """Business onboarding - PRODUCTION (No Sandbox Restrictions)"""
+    """Business onboarding - FULLY AUTOMATED (No Manual Setup Required)"""
     if request.method == "POST":
         try:
             business_name = request.form.get("business_name", "").strip()
             owner_phone = re.sub(r'\D', '', request.form.get("owner_phone", "").strip())
             business_phone = re.sub(r'\D', '', request.form.get("business_whatsapp", "").strip())
             staff_name = request.form.get("staff_name", "").strip()
+            owner_email = request.form.get("owner_email", "").strip().lower()
 
             bank_name = request.form.get("bank_name", "").strip().upper()
             account_number = re.sub(r'\D', '', request.form.get("account_number", "").strip())
             account_name = request.form.get("account_name", "").strip().upper()
 
-            # Validations
+            # Basic validations only
             if not business_name or not staff_name:
                 return "❌ Business name and Staff Name required", 400
             if not re.match(r"^\d{10,15}$", owner_phone):
-                return "❌ Invalid owner phone (10-15 digits)", 400
+                return "❌ Invalid owner phone (10-15 digits required)", 400
             if not re.match(r"^\d{10,15}$", business_phone):
-                return "❌ Invalid business phone (10-15 digits)", 400
+                return "❌ Invalid business phone (10-15 digits required)", 400
+            
+            # Email validation (optional)
+            if owner_email and '@' not in owner_email:
+                return "❌ Invalid email format", 400
 
+            # Account validation
             if not bank_name or not account_name or not re.match(r"^\d{10}$", account_number):
-                return "❌ Provide Bank, Account Name, and 10-digit Number", 400
+                return "❌ Provide Bank Name, Account Name, and 10-digit Account Number", 400
 
-            # Create business
+            # Create approved account pattern
             approved_pattern = f"{bank_name} - {account_name} - {account_number}"
+            
+            # Check if business already exists
             is_new = business_phone not in BUSINESSES
 
+            # Create business data with all defaults
             business_data = {
                 "business_name": business_name,
                 "owner_phone": owner_phone,
+                "owner_email": owner_email if owner_email else None,
                 "business_whatsapp": business_phone,
                 "staff_name": staff_name,
                 "approved_accounts": [approved_pattern],
@@ -1020,115 +1043,405 @@ def onboard():
                     "onboarded_date", 
                     datetime.now().isoformat()
                 ),
-                "status": "active"
+                "status": "active",
+                "report_settings": {
+                    "channel": "whatsapp",
+                    "email": owner_email if owner_email else None,
+                    "auto_send": {
+                        "daily": True,
+                        "weekly": False,
+                        "monthly": False
+                    }
+                },
+                "subscription": {
+                    "plan": "trial",
+                    "status": "trial",
+                    "started_at": datetime.now().isoformat(),
+                    "expiry_date": (datetime.now() + timedelta(days=30)).date().isoformat()
+                },
+                "last_report_sent": {
+                    "daily": None,
+                    "weekly": None,
+                    "monthly": None
+                }
             }
 
+            # Save to database
             BUSINESSES[business_phone] = business_data
             save_businesses(BUSINESSES)
 
             action = "registered" if is_new else "updated"
 
-            # Send welcome message
-            welcome_msg = f"""👋 *Welcome to VETTA V5.0!*
+            # Send welcome message to owner
+            welcome_msg = f"""👋 *Welcome to VETTA!*
 
-Your business has been {action}.
+Your business has been successfully {action}.
 
 *Business:* {business_name}
-*Staff:* {staff_name}
+*Staff/Line:* {staff_name}
 *Status:* ✅ Active & Monitoring
 
-*Protected Account:*
-{approved_pattern}
+*What We Protect:*
+✓ Fraud detection (instant alerts)
+✓ Unauthorized account monitoring
+✓ Daily activity reports
 
-*Commands:*
-• #report - Daily report
+*Your Approved Account:*
+🔒 {approved_pattern}
+
+*Owner Commands:*
+• #report - Daily summary
 • #status - System check
 • #help - All commands
 
-You'll get instant fraud alerts!
+You'll receive instant alerts for any suspicious activity!
 
 ---
-Vetta V5.0 - Twilio"""
+Powered by Vetta 🛡️"""
 
-            send_whatsapp_message(owner_phone, welcome_msg)
+            # Try to send welcome message (don't fail registration if this fails)
+            try:
+                send_whatsapp_message(owner_phone, welcome_msg)
+            except Exception as e:
+                logging.error(f"Failed to send welcome message: {e}")
+                print(f"⚠️ Welcome message failed (non-critical): {e}")
+
+            # Notify admin
             send_admin_notification(
-                f"Business {action.title()}", 
-                f"{business_name}\nStaff: {staff_name}\nAccount: {approved_pattern}"
+                f"✅ New Business {action.title()}", 
+                f"Business: {business_name}\nOwner: +{owner_phone}\nStaff: {staff_name}\nAccount: {approved_pattern}"
             )
 
-            return f"""<html><body style="text-align:center;padding:50px;font-family:sans-serif;">
-                <h2>✅ Success!</h2>
-                <p><strong>{business_name}</strong> is now protected!</p>
-                <p style="background:#e8f5e9;padding:15px;border-radius:8px;margin:20px 0;">
-                    🔒 {approved_pattern}
-                </p>
-                <p>Check WhatsApp for confirmation!</p>
-                <p style="margin-top:30px;"><a href="/" style="color:#25D366;">← Back Home</a></p>
-                </body></html>"""
+            # Success page
+            return f"""<!DOCTYPE html><html>
+            <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <style>
+                    body {{ 
+                        font-family: -apple-system, sans-serif; 
+                        background: linear-gradient(135deg, #128C7E 0%, #075E54 100%);
+                        min-height: 100vh;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        padding: 20px;
+                    }}
+                    .container {{
+                        max-width: 600px;
+                        background: white;
+                        padding: 40px;
+                        border-radius: 20px;
+                        text-align: center;
+                        box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+                    }}
+                    .success-icon {{ font-size: 80px; margin-bottom: 20px; }}
+                    h2 {{ color: #128C7E; margin-bottom: 10px; }}
+                    .subtitle {{ color: #666; margin-bottom: 30px; }}
+                    .info-box {{
+                        background: #f8f9fa;
+                        padding: 20px;
+                        border-radius: 12px;
+                        margin: 20px 0;
+                        text-align: left;
+                    }}
+                    .info-box h3 {{ color: #128C7E; margin-bottom: 15px; font-size: 16px; }}
+                    .info-item {{ 
+                        padding: 10px 0; 
+                        border-bottom: 1px solid #e0e0e0;
+                        font-size: 14px;
+                    }}
+                    .info-item:last-child {{ border-bottom: none; }}
+                    .info-item strong {{ color: #333; }}
+                    .account-box {{
+                        background: #e8f5e9;
+                        padding: 20px;
+                        border-radius: 12px;
+                        margin: 20px 0;
+                        font-family: monospace;
+                        font-size: 15px;
+                        border-left: 4px solid #25D366;
+                    }}
+                    .next-steps {{
+                        background: #fff3cd;
+                        padding: 20px;
+                        border-radius: 12px;
+                        margin: 20px 0;
+                        text-align: left;
+                    }}
+                    .next-steps h3 {{ color: #856404; margin-bottom: 15px; }}
+                    .next-steps ul {{ margin: 0; padding-left: 20px; }}
+                    .next-steps li {{ margin: 8px 0; color: #856404; }}
+                    .btn {{
+                        display: inline-block;
+                        background: #25D366;
+                        color: white;
+                        padding: 16px 40px;
+                        border-radius: 12px;
+                        text-decoration: none;
+                        margin-top: 20px;
+                        font-weight: 600;
+                        transition: all 0.3s;
+                    }}
+                    .btn:hover {{ background: #128C7E; transform: translateY(-2px); }}
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <div class="success-icon">✅</div>
+                    <h2>Registration Successful!</h2>
+                    <p class="subtitle"><strong>{business_name}</strong> is now protected by Vetta</p>
+                    
+                    <div class="info-box">
+                        <h3>📋 Business Details</h3>
+                        <div class="info-item"><strong>Business:</strong> {business_name}</div>
+                        <div class="info-item"><strong>Staff/Line:</strong> {staff_name}</div>
+                        <div class="info-item"><strong>Owner WhatsApp:</strong> +{owner_phone}</div>
+                        <div class="info-item"><strong>Business WhatsApp:</strong> +{business_phone}</div>
+                        {f'<div class="info-item"><strong>Email:</strong> {owner_email}</div>' if owner_email else ''}
+                        <div class="info-item"><strong>Status:</strong> ✅ Active</div>
+                    </div>
+                    
+                    <div class="account-box">
+                        <strong>🔒 Protected Account</strong><br>
+                        {approved_pattern}
+                    </div>
+                    
+                    <div class="next-steps">
+                        <h3>📱 Next Steps:</h3>
+                        <ul>
+                            <li>Check your WhatsApp (+{owner_phone}) for welcome message</li>
+                            <li>You'll receive instant alerts for unauthorized accounts</li>
+                            <li>Send <strong>#help</strong> to see all commands</li>
+                            <li>Send <strong>#status</strong> to check system status</li>
+                        </ul>
+                    </div>
+                    
+                    <p style="color: #666; font-size: 14px; margin-top: 30px;">
+                        Your business is now monitored 24/7. You'll receive real-time fraud alerts.
+                    </p>
+                    
+                    <a href="/" class="btn">← Back to Home</a>
+                </div>
+            </body>
+            </html>"""
 
         except Exception as e:
             logging.exception("Onboarding error")
-            return f"❌ Error: {str(e)}", 500
+            return f"""<!DOCTYPE html><html>
+            <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <style>
+                    body {{ 
+                        font-family: sans-serif; 
+                        background: #f5f5f5;
+                        padding: 20px;
+                        text-align: center;
+                    }}
+                    .error-box {{
+                        max-width: 500px;
+                        margin: 50px auto;
+                        background: white;
+                        padding: 40px;
+                        border-radius: 12px;
+                        box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+                    }}
+                    .error-icon {{ font-size: 60px; margin-bottom: 20px; }}
+                    h2 {{ color: #d32f2f; }}
+                    .btn {{
+                        display: inline-block;
+                        background: #25D366;
+                        color: white;
+                        padding: 12px 30px;
+                        border-radius: 8px;
+                        text-decoration: none;
+                        margin-top: 20px;
+                    }}
+                </style>
+            </head>
+            <body>
+                <div class="error-box">
+                    <div class="error-icon">❌</div>
+                    <h2>Registration Failed</h2>
+                    <p>{str(e)}</p>
+                    <a href="/onboard" class="btn">← Try Again</a>
+                </div>
+            </body>
+            </html>""", 500
 
-    # Show form
-    twilio_display = TWILIO_WHATSAPP_NUMBER if TWILIO_WHATSAPP_NUMBER else "+2347055635507"
-    return render_template_string(f"""<!DOCTYPE html><html>
+    # GET - Show registration form
+    return render_template_string("""<!DOCTYPE html><html>
     <head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Register Your Business - Vetta</title>
         <style>
-            body {{ font-family: sans-serif; padding: 20px; background: #f5f5f5; }}
-            .form-container {{ max-width: 600px; margin: 0 auto; background: white; padding: 40px; border-radius: 12px; }}
-            h2 {{ color: #128C7E; }}
-            .notice {{ background: #e8f5e9; border-left: 4px solid #25D366; padding: 15px; margin: 20px 0; }}
-            label {{ display: block; margin-top: 20px; font-weight: 600; }}
-            input {{ width: 100%; padding: 12px; margin-top: 5px; border: 2px solid #ddd; border-radius: 8px; }}
-            input:focus {{ border-color: #25D366; outline: none; }}
-            .section {{ background: #f8f9fa; padding: 20px; border-radius: 8px; margin: 20px 0; }}
-            .section h3 {{ color: #128C7E; margin-bottom: 15px; }}
-            button {{ width: 100%; padding: 16px; background: #25D366; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; margin-top: 30px; }}
-            button:hover {{ background: #128C7E; }}
+            body { 
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; 
+                background: linear-gradient(135deg, #128C7E 0%, #075E54 100%);
+                min-height: 100vh;
+                padding: 20px;
+            }
+            .form-container { 
+                max-width: 650px; 
+                margin: 40px auto; 
+                background: white; 
+                padding: 40px; 
+                border-radius: 20px;
+                box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            }
+            h2 { 
+                color: #128C7E; 
+                text-align: center;
+                margin-bottom: 10px;
+            }
+            .subtitle {
+                text-align: center;
+                color: #666;
+                margin-bottom: 30px;
+                font-size: 14px;
+            }
+            .info-banner {
+                background: #e8f5e9;
+                border-left: 4px solid #25D366;
+                padding: 15px;
+                margin: 20px 0;
+                border-radius: 6px;
+            }
+            .info-banner h3 {
+                color: #128C7E;
+                margin: 0 0 10px 0;
+                font-size: 16px;
+            }
+            .info-banner ul {
+                margin: 0;
+                padding-left: 20px;
+                color: #666;
+            }
+            .info-banner li {
+                margin: 5px 0;
+                font-size: 14px;
+            }
+            label { 
+                display: block; 
+                margin-top: 20px; 
+                font-weight: 600; 
+                color: #333;
+                font-size: 14px;
+            }
+            input { 
+                width: 100%; 
+                padding: 12px; 
+                margin-top: 5px; 
+                border: 2px solid #ddd; 
+                border-radius: 8px;
+                font-size: 14px;
+                box-sizing: border-box;
+            }
+            input:focus { 
+                border-color: #25D366; 
+                outline: none;
+            }
+            .help-text {
+                font-size: 12px;
+                color: #999;
+                margin-top: 5px;
+            }
+            .section { 
+                background: #f8f9fa; 
+                padding: 20px; 
+                border-radius: 12px; 
+                margin: 25px 0; 
+            }
+            .section h3 { 
+                color: #128C7E; 
+                margin: 0 0 15px 0;
+                font-size: 16px;
+            }
+            button { 
+                width: 100%; 
+                padding: 16px; 
+                background: #25D366; 
+                color: white; 
+                border: none; 
+                border-radius: 12px; 
+                font-size: 16px; 
+                font-weight: 600; 
+                cursor: pointer; 
+                margin-top: 30px;
+                transition: all 0.3s;
+            }
+            button:hover { 
+                background: #128C7E;
+                transform: translateY(-2px);
+            }
+            .back-link {
+                display: block;
+                text-align: center;
+                margin-top: 20px;
+                color: #666;
+                text-decoration: none;
+                font-size: 14px;
+            }
+            .required { color: #d32f2f; }
         </style>
     </head>
     <body>
         <div class="form-container">
-            <h2>📋 Register Your Business</h2>
-            <p style="color: #666;">Vetta V5.0 - Production Mode</p>
-
-            <div class="notice">
-                <strong>✅ Production Ready!</strong><br>
-                Your Twilio WhatsApp: <strong>{twilio_display}</strong>
+            <h2>🛡️ Register Your Business</h2>
+            <p class="subtitle">Get 24/7 fraud protection and real-time alerts</p>
+            
+            <div class="info-banner">
+                <h3>✅ What You Get:</h3>
+                <ul>
+                    <li>Instant fraud alerts on unauthorized accounts</li>
+                    <li>Daily activity reports via WhatsApp</li>
+                    <li>Payment verification monitoring</li>
+                    <li>30-day FREE trial (no credit card required)</li>
+                </ul>
             </div>
 
             <form method="POST">
-                <label>Business Name *</label>
-                <input name="business_name" placeholder="Ada's Fashion Store" required>
+                <label>Business Name <span class="required">*</span></label>
+                <input name="business_name" placeholder="e.g., Ada's Fashion Store" required>
+                <div class="help-text">Your business or store name</div>
 
-                <label>Owner WhatsApp *</label>
-                <input name="owner_phone" placeholder="2347055635507" required>
+                <label>Owner WhatsApp Number <span class="required">*</span></label>
+                <input name="owner_phone" type="tel" placeholder="e.g., 2348012345678" required>
+                <div class="help-text">Number where you'll receive fraud alerts (include country code, no +)</div>
 
-                <label>Business WhatsApp Number *</label>
-                <input name="business_whatsapp" placeholder="2347055635507" required>
+                <label>Business WhatsApp Number <span class="required">*</span></label>
+                <input name="business_whatsapp" type="tel" placeholder="e.g., 2349087654321" required>
+                <div class="help-text">The WhatsApp line your staff uses to chat with customers</div>
 
-                <label>Staff/Line Name *</label>
-                <input name="staff_name" placeholder="Tunde - Sales Line" required>
+                <label>Staff/Line Name <span class="required">*</span></label>
+                <input name="staff_name" placeholder="e.g., Tunde - Sales Team" required>
+                <div class="help-text">Who handles this WhatsApp line?</div>
+
+                <label>Email Address (Optional)</label>
+                <input name="owner_email" type="email" placeholder="e.g., ada@example.com">
+                <div class="help-text">For weekly Excel reports (optional)</div>
 
                 <div class="section">
-                    <h3>Approved Payment Account</h3>
+                    <h3>💳 Your Approved Payment Account</h3>
+                    <p style="font-size: 13px; color: #666; margin-bottom: 15px;">
+                        We'll alert you if customers are asked to pay into any OTHER account
+                    </p>
+                    
+                    <label>Bank Name <span class="required">*</span></label>
+                    <input name="bank_name" placeholder="e.g., UBA, GTBank, Access Bank" required>
 
-                    <label>Bank Name *</label>
-                    <input name="bank_name" placeholder="UBA, GTBank, Access" required>
+                    <label>Account Number <span class="required">*</span></label>
+                    <input name="account_number" type="tel" maxlength="10" placeholder="e.g., 1234567890" required>
+                    <div class="help-text">Must be exactly 10 digits</div>
 
-                    <label>Account Number *</label>
-                    <input name="account_number" maxlength="10" placeholder="1234567890" required>
-
-                    <label>Account Name *</label>
-                    <input name="account_name" placeholder="JOHN DOE" required>
+                    <label>Account Name <span class="required">*</span></label>
+                    <input name="account_name" placeholder="e.g., ADA FASHION STORE" required>
+                    <div class="help-text">Name as it appears on your bank account</div>
                 </div>
 
-                <button type="submit">Register Business</button>
+                <button type="submit">🚀 Register My Business (FREE)</button>
             </form>
-
-            <p style="text-align: center; margin-top: 20px;"><a href="/">← Home</a></p>
+            
+            <a href="/" class="back-link">← Back to Home</a>
         </div>
     </body>
     </html>""")
