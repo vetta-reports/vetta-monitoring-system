@@ -1,0 +1,35 @@
+{
+  "17124850910": {
+    "business_name": "Ejide Int'l Co",
+    "owner_phone": "2347053367539",
+    "business_whatsapp": "17124850910",
+    "staff_name": "Larry_Sales line",
+    "approved_accounts": [
+      "UNION BANK - EJIDE INT. - 9023467815"
+    ],
+    "onboarded_date": "2025-11-14T06:48:44.840583",
+    "status": "active"
+  },
+  "2347055635507": {
+    "business_name": "Test Business",
+    "owner_phone": "2347055635507",
+    "business_whatsapp": "2347055635507",
+    "staff_name": "Sales Team",
+    "approved_accounts": [
+      "UBA - TEST ACCOUNT - 1234567890"
+    ],
+    "onboarded_date": "2025-11-14T21:02:29.648207",
+    "status": "active"
+  },
+  "2348062290415": {
+    "business_name": "RonnyBee Ventures",
+    "owner_phone": "2349029054996",
+    "business_whatsapp": "2348062290415",
+    "staff_name": "Aduke_Sales Line",
+    "approved_accounts": [
+      "UBA - RONNYBEEVENTURES - 5679800061"
+    ],
+    "onboarded_date": "2025-11-14T21:18:06.526529",
+    "status": "active"
+  }
+}
