@@ -1,14 +1,14 @@
 {
-  "2348062290415": {
-    "business_name": "Test Business",
-    "owner_phone": "2349029054996",
+  "2349029054996": {
+    "business_name": "Agri-Genius Consulting Nig. Ltd",
+    "owner_phone": "2348062290415",
     "owner_email": "toromadef@gmail.com",
-    "business_whatsapp": "2348062290415",
-    "staff_name": "Larry_Sales line",
+    "business_whatsapp": "2349029054996",
+    "staff_name": "Aduke_Sales Line",
     "approved_accounts": [
-      "UBA - TEST ACCOUNT - 1700662356"
+      "UBA - AGRIGENIUS - 9023467815"
     ],
-    "onboarded_date": "2025-11-16T13:09:06.149798",
+    "onboarded_date": "2025-11-16T13:41:53.737691",
     "status": "active",
     "report_settings": {
       "channel": "whatsapp",
@@ -22,7 +22,7 @@
     "subscription": {
       "plan": "trial",
       "status": "trial",
-      "started_at": "2025-11-16T13:18:05.029621",
+      "started_at": "2025-11-16T13:41:53.737701",
       "expiry_date": "2025-12-16"
     },
     "last_report_sent": {
