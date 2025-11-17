@@ -1,0 +1,154 @@
+# Add this to your main.py temporarily for testing
+
+@app.route("/test-template")
+def test_template():
+    """
+    Test template sending directly
+    Usage: /test-template?phone=2349029054996&template=welcome
+    """
+    phone = request.args.get('phone')
+    template_type = request.args.get('template', 'welcome')
+    
+    if not phone:
+        return """
+        <h2>Template Test</h2>
+        <form>
+            <label>Phone Number (e.g., 2349029054996):</label><br>
+            <input name="phone" placeholder="2349029054996" required><br><br>
+            
+            <label>Template:</label><br>
+            <select name="template">
+                <option value="welcome">Welcome Message</option>
+                <option value="fraud">Fraud Alert</option>
+                <option value="daily">Daily Report</option>
+            </select><br><br>
+            
+            <button type="submit">Send Test</button>
+        </form>
+        """
+    
+    # Clean phone
+    clean_phone = re.sub(r'\D', '', phone)
+    
+    # Test based on template type
+    result = {"success": False, "message": ""}
+    
+    try:
+        if template_type == "welcome":
+            template_sid = TEMPLATE_WELCOME
+            variables = {
+                '1': 'Test Business Store'
+            }
+            
+        elif template_type == "fraud":
+            template_sid = TEMPLATE_FRAUD_ALERT
+            variables = {
+                '1': 'Test Business',
+                '2': 'Test Staff',
+                '3': '1234567890',
+                '4': '+2348012345678'
+            }
+            
+        elif template_type == "daily":
+            template_sid = TEMPLATE_DAILY_REPORT
+            variables = {
+                '1': 'Test Business',
+                '2': 'Test Staff',
+                '3': datetime.now().strftime('%B %d, %Y'),
+                '4': '25',
+                '5': '8',
+                '6': '0',
+                '7': '✅ All clear'
+            }
+        else:
+            return "Invalid template type", 400
+        
+        # Check if template SID is set
+        if not template_sid or template_sid.startswith('HXxxxxxxxx'):
+            return f"""
+            <h2>❌ Template Not Configured</h2>
+            <p>Template SID for '{template_type}' is not set in environment variables.</p>
+            <p>Current value: {template_sid}</p>
+            <p><strong>Action:</strong> Add the correct SID to Replit Secrets</p>
+            <a href="/test-template">← Back</a>
+            """
+        
+        # Try sending
+        print(f"\n{'='*60}")
+        print(f"🧪 TESTING TEMPLATE: {template_type}")
+        print(f"📱 Phone: {clean_phone}")
+        print(f"📋 Template SID: {template_sid}")
+        print(f"🔢 Variables: {variables}")
+        print(f"{'='*60}\n")
+        
+        success = send_template_message(clean_phone, template_sid, variables)
+        
+        if success:
+            result = {
+                "success": True,
+                "message": f"✅ Template sent successfully to +{clean_phone}",
+                "template": template_type,
+                "sid": template_sid[:20] + "...",
+                "variables": variables
+            }
+        else:
+            result = {
+                "success": False,
+                "message": "❌ Failed to send template. Check console logs.",
+                "template": template_type,
+                "sid": template_sid[:20] + "..."
+            }
+        
+    except Exception as e:
+        result = {
+            "success": False,
+            "message": f"❌ Error: {str(e)}",
+            "template": template_type
+        }
+        logging.exception("Template test error")
+    
+    # Return HTML result
+    return f"""
+    <html>
+    <head>
+        <style>
+            body {{ font-family: monospace; padding: 40px; background: #f5f5f5; }}
+            .result {{ 
+                background: {'#d4edda' if result['success'] else '#f8d7da'}; 
+                padding: 20px; 
+                border-radius: 8px; 
+                max-width: 600px;
+                border-left: 4px solid {'#28a745' if result['success'] else '#dc3545'};
+            }}
+            h2 {{ color: {'#155724' if result['success'] else '#721c24'}; }}
+            pre {{ background: white; padding: 15px; border-radius: 5px; overflow-x: auto; }}
+            .back {{ display: inline-block; margin-top: 20px; padding: 10px 20px; 
+                     background: #007bff; color: white; text-decoration: none; 
+                     border-radius: 5px; }}
+        </style>
+    </head>
+    <body>
+        <div class="result">
+            <h2>{'✅ Success!' if result['success'] else '❌ Failed'}</h2>
+            <p><strong>Message:</strong> {result['message']}</p>
+            <p><strong>Template:</strong> {result.get('template', 'N/A')}</p>
+            <p><strong>SID:</strong> {result.get('sid', 'N/A')}</p>
+            
+            {f"<p><strong>Variables:</strong></p><pre>{json.dumps(result.get('variables', {}), indent=2)}</pre>" if 'variables' in result else ''}
+            
+            <a href="/test-template" class="back">← Test Again</a>
+        </div>
+        
+        <div style="margin-top: 30px; padding: 20px; background: white; border-radius: 8px; max-width: 600px;">
+            <h3>📋 Troubleshooting Checklist:</h3>
+            <ul>
+                <li>✓ Template is <strong>Approved</strong> in Twilio Console?</li>
+                <li>✓ Template SID is correct in environment variables?</li>
+                <li>✓ WhatsApp number is production (not sandbox)?</li>
+                <li>✓ WhatsApp number status is <strong>ONLINE</strong>?</li>
+                <li>✓ Recipient phone number is correct format (234...)?</li>
+            </ul>
+        </div>
+    </body>
+    </html>
+    """
