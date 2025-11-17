@@ -13,6 +13,23 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 import io
 
+from threading import Thread
+import time
+
+# -----------------------------------------------------------
+# 🔄 KEEP-ALIVE (Prevents Replit from sleeping)
+# -----------------------------------------------------------
+
+def keep_alive():
+    """Ping the app every 5 minutes to keep it awake"""
+    while True:
+        try:
+            time.sleep(300)  # Wait 5 minutes (300 seconds)
+            requests.get("http://localhost:5000/health", timeout=5)
+            print("🔄 Keep-alive ping")
+        except Exception as e:
+            print(f"Keep-alive error: {e}")
+
 # -----------------------------------------------------------
 # 🔧 CONFIGURATION - VETTA V5.0 FINAL
 # -----------------------------------------------------------
@@ -1455,6 +1472,9 @@ def health():
 # -----------------------------------------------------------
 # 🚀 STARTUP
 # -----------------------------------------------------------
+
+# Start keep-alive background thread
+Thread(target=keep_alive, daemon=True).start()
 
 if __name__ == "__main__":
     if not ADMIN_PHONE:
