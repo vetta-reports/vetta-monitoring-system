@@ -10,7 +10,7 @@ Vetta is a WhatsApp-based business management platform that enables businesses t
 1. **Updated Template SIDs** - Configured with Meta-approved template content SIDs:
    - TEMPLATE_WELCOME: HXbeb61228a9188f6f31128410a94923fc (vetta_welcome_alert)
    - TEMPLATE_FRAUD_ALERT: HXec45841027b47201dfe6af41cdc007b9 (vetta_fraud_alert_v2)
-   - TEMPLATE_DAILY_REPORT: HX7ac4b98c0a7e5d9f6e8b3c2a1d4f5e6b (vetta_daily_report)
+   - TEMPLATE_DAILY_REPORT: HX9ed4aa0d6fa67f0955d2d8fdbda96c65 (vetta_daily_report)
 
 2. **Optional Staff Names** - Staff name field now optional, defaults to 'Staff' if not provided
 

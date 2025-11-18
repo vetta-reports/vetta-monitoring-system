@@ -30,7 +30,7 @@ TWILIO_WHATSAPP_NUMBER = os.getenv("TWILIO_WHATSAPP_NUMBER")
 # NEW Template SIDs (Meta Approved)
 TEMPLATE_WELCOME = "HXbeb61228a9188f6f31128410a94923fc"  # vetta_welcome_alert
 TEMPLATE_FRAUD_ALERT = "HXec45841027b47201dfe6af41cdc007b9"  # vetta_fraud_alert_v2
-TEMPLATE_DAILY_REPORT = "HX7ac4b98c0a7e5d9f6e8b3c2a1d4f5e6b"  # vetta_daily_report
+TEMPLATE_DAILY_REPORT = "HX9ed4aa0d6fa67f0955d2d8fdbda96c65"  # vetta_daily_report
 
 # Email & Payment
 SENDER_EMAIL = os.getenv("SENDER_EMAIL")
@@ -571,10 +571,10 @@ def detect_fraud(message, business, line, customer_phone):
         if owner_phone:
             # Use fraud alert template
             template_vars = {
-                '1': business_name,  # {{1}} = Business name
-                '2': staff_name,     # {{2}} = Staff name
-                '3': unauthorized_list,  # {{3}} = Unauthorized accounts
-                '4': customer_phone  # {{4}} = Customer phone
+                '1': str(business_name),  # {{1}} = Business name
+                '2': str(staff_name),     # {{2}} = Staff name
+                '3': str(unauthorized_list),  # {{3}} = Unauthorized accounts
+                '4': str(customer_phone)  # {{4}} = Customer phone
             }
             send_template_message(owner_phone, TEMPLATE_FRAUD_ALERT, template_vars)
 
@@ -835,8 +835,8 @@ def register():
 
             # Send welcome message using template
             template_vars = {
-                '1': business_name,  # Business name
-                '2': line1_staff     # Staff name
+                '1': str(business_name),  # Business name
+                '2': str(line1_staff)     # Staff name
             }
             send_template_message(owner_phone, TEMPLATE_WELCOME, template_vars)
 
