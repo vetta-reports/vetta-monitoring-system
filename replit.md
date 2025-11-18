@@ -1,26 +1,35 @@
-# Vetta WhatsApp Business Management System - V5.0
+# Vetta WhatsApp Business Management System - V6.0
 
 ## Overview
 
 Vetta is a WhatsApp-based business management platform that enables businesses to onboard staff, track orders, manage payments through a wallet system, and receive automated reports. The system integrates with WhatsApp via Twilio's API to provide conversational interfaces for business operations including staff onboarding, account verification, payment processing, order tracking, and comprehensive reporting with Excel attachments.
 
-## Recent Changes (V5.0 - November 2025)
+## Recent Changes (V6.0 - November 2025)
 
 ### Major Features Added
-1. **AUTOMATIC Scheduled Reports** - Fully automatic daily/weekly/monthly reports with zero manual input required
-2. **Email Reporting with Excel Attachments** - Automated Excel report generation with professional formatting, sent via email
-3. **Weekly & Monthly Reports** - Aggregated reports covering 7-day and 30-day periods with customer de-duplication
-4. **Flexible Report Delivery** - Businesses can choose WhatsApp, Email, or Both for report delivery
-5. **Subscription Management** - Trial/Active/Grace/Expired status tracking with expiry enforcement
-6. **Enhanced Commands** - New commands: #weekly, #monthly, #subscription, #settings
+1. **FULLY AUTOMATED Reporting System** - Zero manual input required, 100% automated
+   - Daily reports: Auto-sent at 8:00 PM every day
+   - Weekly reports: Auto-sent Monday 9:00 AM
+   - Monthly reports: Auto-sent 1st of month 9:00 AM
+   
+2. **APScheduler Integration** - Background scheduler with 3 cron jobs for reliable automatic delivery
+
+3. **External Cron Endpoint** - `/cron/send-reports` for external triggering (backup/testing)
+
+4. **Template-Based Messaging** - All communications use Meta-approved WhatsApp templates via Twilio
+
+5. **Subscription Enforcement** - Reports only sent to trial/active subscriptions
+
+6. **Keep-Alive System** - Background thread pings app every 5 minutes to prevent sleeping
 
 ### Technical Improvements
-- **Hybrid Scheduling System** - APScheduler + External Cron endpoint for reliable automatic report delivery
+- **APScheduler BackgroundScheduler** - Runs 3 scheduled jobs (daily 8PM, weekly Mon 9AM, monthly 1st 9AM)
+- **Thread-Safe Reporting** - All report functions use data_lock for concurrent safety
+- **Automated Timestamp Tracking** - business['automation'] field tracks last_daily/weekly/monthly_report
+- **Subscription Tuple Handling** - Fixed critical bug: properly unpacks (bool, str) from check_subscription()
 - Migrated from 360dialog to Twilio WhatsApp API for improved reliability
-- Added openpyxl for Excel workbook generation with formatting
-- Implemented metrics aggregation across date ranges with timestamp-based tracking
-- Added business-level report preferences and subscription data structures
-- Fixed critical zero-metrics bug using snapshot-before-reset pattern
+- Template variables properly formatted for daily/weekly/monthly reports
+- Metrics aggregation across all business lines (current snapshot-based)
 
 ## User Preferences
 
