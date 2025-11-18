@@ -118,7 +118,13 @@ class WhatsAppService:
             raise ValueError(f"Failed to encode template variables: {e}")
 
         content_sid = self.templates[template_name]["sid"]
-        to = f"whatsapp:{to_number}"
+        
+        # Ensure phone number has '+' prefix
+        clean_number = to_number.strip()
+        if not clean_number.startswith('+'):
+            clean_number = f"+{clean_number}"
+        
+        to = f"whatsapp:{clean_number}"
 
         logging.info(f"Sending WhatsApp template '{template_name}' → {to}")
         logging.info(f"Variables: {variables}")
