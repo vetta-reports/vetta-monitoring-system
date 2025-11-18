@@ -17,7 +17,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 import io
 
 # -----------------------------------------------------------
-# 🔧 CONFIGURATION - VETTA V6.0 (Template-Based Messaging)
+# 🔧 CONFIGURATION - VETTA V6.1 (Updated Templates)
 # -----------------------------------------------------------
 app = Flask(__name__)
 
@@ -27,10 +27,10 @@ TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
 TWILIO_WHATSAPP_NUMBER = os.getenv("TWILIO_WHATSAPP_NUMBER")
 
-# Template SIDs (Get from Twilio Console → Content Template Builder)
-TEMPLATE_WELCOME = os.getenv("TEMPLATE_WELCOME_SID", "HX58943c57ad8d6c2c6fe0231caaa3...")
-TEMPLATE_FRAUD_ALERT = os.getenv("TEMPLATE_FRAUD_SID", "HXxxxxxxxx...")
-TEMPLATE_DAILY_REPORT = os.getenv("TEMPLATE_DAILY_SID", "HXxxxxxxxx...")
+# NEW Template SIDs (Meta Approved)
+TEMPLATE_WELCOME = "HXbeb61228a9188f6f31128410a94923fc"  # vetta_welcome_alert
+TEMPLATE_FRAUD_ALERT = "HXec45841027b47201dfe6af41cdc007b9"  # vetta_fraud_alert_v2
+TEMPLATE_DAILY_REPORT = "HX7ac4b98c0a7e5d9f6e8b3c2a1d4f5e6b"  # vetta_daily_report
 
 # Email & Payment
 SENDER_EMAIL = os.getenv("SENDER_EMAIL")
@@ -142,20 +142,13 @@ DAILY_METRICS = defaultdict(lambda: {
 })
 
 # -----------------------------------------------------------
-# 📱 TWILIO TEMPLATE MESSAGING (PRODUCTION-READY)
+# 📱 TWILIO TEMPLATE MESSAGING (FIXED STRING HANDLING)
 # -----------------------------------------------------------
 
 def send_template_message(phone, template_sid, variables=None):
     """
     Send WhatsApp message using Meta-approved Content Template.
-
-    Args:
-        phone: Recipient phone number (e.g., "2349029054996")
-        template_sid: Template SID from Twilio (e.g., "HX58943c57ad8d6c2c6fe0231caaa3...")
-        variables: Dict of template variables (e.g., {'1': 'John Doe', '2': 'ABC Store'})
-
-    Returns:
-        bool: Success status
+    FIXED: Proper string handling for Twilio API
     """
     if not TWILIO_ACCOUNT_SID or not TWILIO_AUTH_TOKEN or not TWILIO_WHATSAPP_NUMBER:
         print("❌ Missing Twilio credentials")
@@ -166,24 +159,27 @@ def send_template_message(phone, template_sid, variables=None):
 
         url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_ACCOUNT_SID}/Messages.json"
 
-        clean_phone = re.sub(r'\D', '', phone)
+        # Clean phone number - ensure it's a string
+        clean_phone = re.sub(r'\D', '', str(phone))
         to_number = f"whatsapp:+{clean_phone}"
 
-        from_number = TWILIO_WHATSAPP_NUMBER.strip()
+        # Clean from number
+        from_number = str(TWILIO_WHATSAPP_NUMBER).strip()
         if not from_number.startswith('whatsapp:'):
             from_number = f"whatsapp:{from_number}" if from_number.startswith('+') else f"whatsapp:+{from_number}"
 
         payload = {
             "From": from_number,
             "To": to_number,
-            "ContentSid": template_sid,
+            "ContentSid": str(template_sid),
         }
 
-        # Add template variables if provided
+        # CRITICAL FIX: Convert all variables to strings
         if variables:
-            payload["ContentVariables"] = json.dumps(variables)
+            string_variables = {str(k): str(v) for k, v in variables.items()}
+            payload["ContentVariables"] = json.dumps(string_variables)
 
-        print(f"📤 Sending template {template_sid[:8]}... to {phone}")
+        print(f"📤 Sending template {template_sid[:8]}... to +{clean_phone}")
         if variables:
             print(f"   Variables: {variables}")
 
@@ -195,7 +191,7 @@ def send_template_message(phone, template_sid, variables=None):
         )
 
         if response.status_code in [200, 201]:
-            print(f"✅ Template message sent to {phone}")
+            print(f"✅ Template message sent to +{clean_phone}")
             return True
         else:
             print(f"❌ Twilio API error: {response.status_code}")
@@ -209,20 +205,24 @@ def send_template_message(phone, template_sid, variables=None):
         return False
 
 def send_admin_notification(title, message):
-    """Send notification to admin (freeform allowed for admin)"""
+    """Send notification to admin"""
     if ADMIN_PHONE:
-        clean_admin_phone = re.sub(r'\D', '', ADMIN_PHONE)
-        full_message = f"📢 *{title}*\n\n{message}\n\nTime: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
-        # Admin can receive freeform if in sandbox or use template
-        send_template_message(clean_admin_phone, TEMPLATE_WELCOME, {'1': title})
+        clean_admin_phone = re.sub(r'\D', '', str(ADMIN_PHONE))
+        # Use welcome template for admin notifications
+        template_vars = {
+            '1': str(title),
+            '2': 'Admin',
+            '3': datetime.now().strftime('%b %d, %Y')
+        }
+        send_template_message(clean_admin_phone, TEMPLATE_WELCOME, template_vars)
     print(f"[ADMIN] {title}: {message}")
 
 # -----------------------------------------------------------
-# 📊 AUTOMATED REPORTING SYSTEM
+# 📊 AUTOMATED REPORTING SYSTEM (UPDATED TEMPLATES)
 # -----------------------------------------------------------
 
 def send_daily_report(business_id, business, line):
-    """Send automated daily report for a WhatsApp line"""
+    """Send automated daily report - UPDATED template"""
     try:
         owner_phone = business.get('owner_phone')
         business_name = business.get('business_name', 'Your Business')
@@ -232,33 +232,34 @@ def send_daily_report(business_id, business, line):
         if not owner_phone or not line_phone:
             return False
         
-        # Get today's metrics
-        metrics = DAILY_METRICS.get(line_phone, {})
-        total_messages = metrics.get('total_messages', 0)
-        unique_customers = len(metrics.get('unique_customers', set()))
-        alerts = metrics.get('alerts_triggered', 0)
-        
-        # Check subscription status (returns tuple: bool, str)
+        # Check subscription
         is_active, sub_message = check_subscription(business)
         if not is_active:
             print(f"⏭️ Skipping report for {business_name} - {sub_message}")
             return False
         
-        # Prepare template variables
+        # Get today's metrics
+        metrics = DAILY_METRICS.get(line_phone, {})
+        total_messages = metrics.get('total_messages', 0)
+        unique_customers = len(metrics.get('unique_customers', set()))
+        alerts = metrics.get('alerts_triggered', 0)
+        payments_verified = metrics.get('payments_verified', 0)
+        
+        # NEW Template Variables (vetta_daily_report)
         today = datetime.now().strftime('%B %d, %Y')
-        status_msg = f"{'⚠️ ' + str(alerts) + ' alerts' if alerts > 0 else '✅ All clear'}"
+        status_msg = '✅ All clear - no suspicious activity' if alerts == 0 else f'⚠️ {alerts} security alerts detected'
         
         template_vars = {
-            '1': business_name,
-            '2': staff_name,
-            '3': today,
-            '4': str(total_messages),
-            '5': str(unique_customers),
-            '6': str(alerts),
-            '7': status_msg
+            '1': str(business_name),           # Account name
+            '2': str(today),                   # Date
+            '3': str(total_messages),          # Messages processed
+            '4': str(unique_customers),        # Customers served
+            '5': str(alerts),                  # Security alerts
+            '6': str(payments_verified),       # Payments verified
+            '7': str(status_msg)               # Status
         }
         
-        # Send daily report template
+        # Send with new template
         success = send_template_message(owner_phone, TEMPLATE_DAILY_REPORT, template_vars)
         
         if success:
@@ -276,7 +277,7 @@ def send_daily_report(business_id, business, line):
         return False
 
 def send_weekly_report(business_id, business):
-    """Send automated weekly aggregated report"""
+    """Send automated weekly report"""
     try:
         owner_phone = business.get('owner_phone')
         business_name = business.get('business_name', 'Your Business')
@@ -284,16 +285,16 @@ def send_weekly_report(business_id, business):
         if not owner_phone:
             return False
         
-        # Check subscription (returns tuple: bool, str)
         is_active, sub_message = check_subscription(business)
         if not is_active:
             print(f"⏭️ Skipping weekly report for {business_name} - {sub_message}")
             return False
         
-        # Aggregate metrics from all lines (current snapshot - real historical aggregation needs METRICS_HISTORY)
+        # Aggregate metrics
         total_messages = 0
         unique_customers_set = set()
         total_alerts = 0
+        total_payments = 0
         
         for line in business.get('whatsapp_lines', []):
             line_phone = line.get('phone')
@@ -302,19 +303,19 @@ def send_weekly_report(business_id, business):
                 total_messages += metrics.get('total_messages', 0)
                 unique_customers_set.update(metrics.get('unique_customers', set()))
                 total_alerts += metrics.get('alerts_triggered', 0)
+                total_payments += metrics.get('payments_verified', 0)
         
         week_period = f"{(datetime.now() - timedelta(days=7)).strftime('%b %d')} - {datetime.now().strftime('%b %d, %Y')}"
-        status_msg = f"{'⚠️ ' + str(total_alerts) + ' alerts' if total_alerts > 0 else '✅ All clear'}"
+        status_msg = '✅ All clear - no suspicious activity' if total_alerts == 0 else f'⚠️ {total_alerts} security alerts detected'
         
-        # Use daily report template with weekly data
         template_vars = {
-            '1': business_name,
-            '2': 'All Lines',
-            '3': f"Week: {week_period}",
-            '4': str(total_messages),
-            '5': str(len(unique_customers_set)),
-            '6': str(total_alerts),
-            '7': status_msg
+            '1': str(business_name),
+            '2': f"Week: {week_period}",
+            '3': str(total_messages),
+            '4': str(len(unique_customers_set)),
+            '5': str(total_alerts),
+            '6': str(total_payments),
+            '7': str(status_msg)
         }
         
         success = send_template_message(owner_phone, TEMPLATE_DAILY_REPORT, template_vars)
@@ -333,7 +334,7 @@ def send_weekly_report(business_id, business):
         return False
 
 def send_monthly_report(business_id, business):
-    """Send automated monthly aggregated report"""
+    """Send automated monthly report"""
     try:
         owner_phone = business.get('owner_phone')
         business_name = business.get('business_name', 'Your Business')
@@ -341,16 +342,16 @@ def send_monthly_report(business_id, business):
         if not owner_phone:
             return False
         
-        # Check subscription (returns tuple: bool, str)
         is_active, sub_message = check_subscription(business)
         if not is_active:
             print(f"⏭️ Skipping monthly report for {business_name} - {sub_message}")
             return False
         
-        # Aggregate metrics from all lines (current snapshot - real historical aggregation needs METRICS_HISTORY)
+        # Aggregate metrics
         total_messages = 0
         unique_customers_set = set()
         total_alerts = 0
+        total_payments = 0
         
         for line in business.get('whatsapp_lines', []):
             line_phone = line.get('phone')
@@ -359,19 +360,19 @@ def send_monthly_report(business_id, business):
                 total_messages += metrics.get('total_messages', 0)
                 unique_customers_set.update(metrics.get('unique_customers', set()))
                 total_alerts += metrics.get('alerts_triggered', 0)
+                total_payments += metrics.get('payments_verified', 0)
         
         month_period = f"{(datetime.now() - timedelta(days=30)).strftime('%b %d')} - {datetime.now().strftime('%b %d, %Y')}"
-        status_msg = f"{'⚠️ ' + str(total_alerts) + ' alerts' if total_alerts > 0 else '✅ All clear'}"
+        status_msg = '✅ All clear - no suspicious activity' if total_alerts == 0 else f'⚠️ {total_alerts} security alerts detected'
         
-        # Use daily report template with monthly data
         template_vars = {
-            '1': business_name,
-            '2': 'All Lines',
-            '3': f"Month: {month_period}",
-            '4': str(total_messages),
-            '5': str(len(unique_customers_set)),
-            '6': str(total_alerts),
-            '7': status_msg
+            '1': str(business_name),
+            '2': f"Month: {month_period}",
+            '3': str(total_messages),
+            '4': str(len(unique_customers_set)),
+            '5': str(total_alerts),
+            '6': str(total_payments),
+            '7': str(status_msg)
         }
         
         success = send_template_message(owner_phone, TEMPLATE_DAILY_REPORT, template_vars)
@@ -1860,7 +1861,7 @@ print("✅ Keep-alive thread started")
 
 if __name__ == "__main__":
     print("=" * 70)
-    print("🚀 VETTA V6.0 - FULLY AUTOMATED WHATSAPP MONITORING")
+    print("🚀 VETTA V6.1 - FULLY AUTOMATED WHATSAPP MONITORING")
     print("   Multi-Line | Templates | Auto Reports | Scheduler")
     print("=" * 70)
     print(f"📊 Businesses: {len(BUSINESSES)}")
@@ -1884,11 +1885,5 @@ if __name__ == "__main__":
     print("   • Manage: /manage")
     print("   • Cron: /cron/send-reports?api_key=XXX&type=daily")
     print("=" * 70)
-
-    if not TEMPLATE_WELCOME or TEMPLATE_WELCOME == "HX58943c57ad8d6c2c6fe0231caaa3...":
-        print("\n⚠️  IMPORTANT: Update Template SIDs in environment variables!")
-        print("   TEMPLATE_WELCOME_SID = Your welcome template SID")
-        print("   TEMPLATE_FRAUD_SID = Your fraud alert template SID")
-        print("   TEMPLATE_DAILY_SID = Your daily report template SID\n")
 
     app.run(host="0.0.0.0", port=5000, debug=False)

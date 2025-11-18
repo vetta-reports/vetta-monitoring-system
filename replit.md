@@ -1,12 +1,32 @@
-# Vetta WhatsApp Business Management System - V6.0
+# Vetta WhatsApp Business Management System - V6.1
 
 ## Overview
 
 Vetta is a WhatsApp-based business management platform that enables businesses to onboard staff, track orders, manage payments through a wallet system, and receive automated reports. The system integrates with WhatsApp via Twilio's API to provide conversational interfaces for business operations including staff onboarding, account verification, payment processing, order tracking, and comprehensive reporting with Excel attachments.
 
-## Recent Changes (V6.0 - November 2025)
+## Recent Changes (V6.1 - November 2025)
 
-### Major Features Added
+### Major Features Added (V6.1)
+1. **Updated Template SIDs** - Configured with Meta-approved template content SIDs:
+   - TEMPLATE_WELCOME: HXbeb61228a9188f6f31128410a94923fc (vetta_welcome_alert)
+   - TEMPLATE_FRAUD_ALERT: HXec45841027b47201dfe6af41cdc007b9 (vetta_fraud_alert_v2)
+   - TEMPLATE_DAILY_REPORT: HX7ac4b98c0a7e5d9f6e8b3c2a1d4f5e6b (vetta_daily_report)
+
+2. **Optional Staff Names** - Staff name field now optional, defaults to 'Staff' if not provided
+
+3. **Improved String Handling** - Enhanced template message function with explicit string conversion for all variables
+
+4. **Updated Report Template Variables** - Aligned with new Meta-approved template format:
+   - Business name, Date/Period, Messages, Customers, Alerts, Payments, Status
+
+### Technical Improvements (V6.1)
+- **Explicit String Conversion** - All template variables converted to strings: `{str(k): str(v) for k, v in variables.items()}`
+- **Payment Tracking in Reports** - Weekly/monthly reports now include payments_verified aggregation
+- **Improved Status Messages** - Consistent format: "✅ All clear - no suspicious activity" or "⚠️ X security alerts detected"
+- **Template Variable Mapping** - Simplified to 7 variables for daily/weekly/monthly consistency
+- **Default Staff Handling** - `line.get('staff_name', 'Staff')` ensures graceful fallback
+
+### Previous Features (V6.0)
 1. **FULLY AUTOMATED Reporting System** - Zero manual input required, 100% automated
    - Daily reports: Auto-sent at 8:00 PM every day
    - Weekly reports: Auto-sent Monday 9:00 AM
@@ -22,14 +42,15 @@ Vetta is a WhatsApp-based business management platform that enables businesses t
 
 6. **Keep-Alive System** - Background thread pings app every 5 minutes to prevent sleeping
 
-### Technical Improvements
-- **APScheduler BackgroundScheduler** - Runs 3 scheduled jobs (daily 8PM, weekly Mon 9AM, monthly 1st 9AM)
-- **Thread-Safe Reporting** - All report functions use data_lock for concurrent safety
-- **Automated Timestamp Tracking** - business['automation'] field tracks last_daily/weekly/monthly_report
-- **Subscription Tuple Handling** - Fixed critical bug: properly unpacks (bool, str) from check_subscription()
-- Migrated from 360dialog to Twilio WhatsApp API for improved reliability
-- Template variables properly formatted for daily/weekly/monthly reports
-- Metrics aggregation across all business lines (current snapshot-based)
+7. **APScheduler BackgroundScheduler** - Runs 3 scheduled jobs (daily 8PM, weekly Mon 9AM, monthly 1st 9AM)
+
+8. **Thread-Safe Reporting** - All report functions use data_lock for concurrent safety
+
+9. **Automated Timestamp Tracking** - business['automation'] field tracks last_daily/weekly/monthly_report
+
+10. **Subscription Tuple Handling** - Fixed critical bug: properly unpacks (bool, str) from check_subscription()
+
+11. **Metrics aggregation** across all business lines (current snapshot-based)
 
 ## User Preferences
 

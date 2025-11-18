@@ -1,0 +1,761 @@
+import os, re, json, logging, requests
+from flask import Flask, request, jsonify, render_template_string, redirect, url_for
+from datetime import datetime, timedelta
+from collections import defaultdict
+from threading import Lock, Thread
+import time
+import shutil
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
+import smtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.mime.base import MIMEBase
+from email import encoders
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+import io
+
+# -----------------------------------------------------------
+# 🔧 CONFIGURATION - VETTA V6.1 (Updated Templates)
+# -----------------------------------------------------------
+app = Flask(__name__)
+
+# Environment Variables
+ADMIN_PHONE = os.getenv("ADMIN_PHONE") 
+TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
+TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
+TWILIO_WHATSAPP_NUMBER = os.getenv("TWILIO_WHATSAPP_NUMBER")
+
+# NEW Template SIDs (Meta Approved)
+TEMPLATE_WELCOME = "HXbeb61228a9188f6f31128410a94923fc"  # vetta_welcome_alert
+TEMPLATE_FRAUD_ALERT = "HXec45841027b47201dfe6af41cdc007b9"  # vetta_fraud_alert_v2
+TEMPLATE_DAILY_REPORT = "HX7ac4b98c0a7e5d9f6e8b3c2a1d4f5e6b"  # vetta_daily_report (UPDATE THIS!)
+
+# Email & Payment
+SENDER_EMAIL = os.getenv("SENDER_EMAIL")
+SENDER_PASSWORD = os.getenv("SENDER_PASSWORD")
+PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY")
+
+# Settings
+VERIFY_TOKEN = "vetta_verify_token"
+ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "test_key_2024")
+DATA_FILE = "business_data.json"
+METRICS_FILE = "metrics_history.json"
+BACKUP_DIR = "backups"
+
+data_lock = Lock()
+
+logging.basicConfig(
+    filename='vetta_errors.log', 
+    level=logging.ERROR,
+    format='%(asctime)s - %(levelname)s - %(message)s'
+)
+
+# -----------------------------------------------------------
+# 💾 DATA MANAGEMENT
+# -----------------------------------------------------------
+
+def ensure_backup_dir():
+    if not os.path.exists(BACKUP_DIR):
+        os.makedirs(BACKUP_DIR)
+
+def load_businesses():
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, "r") as f:
+                data = json.load(f)
+                print(f"✅ Loaded {len(data)} businesses")
+                return data
+        except Exception as e:
+            logging.error(f"Failed to load businesses: {e}")
+            return {}
+    return {}
+
+def save_businesses(data):
+    with data_lock:
+        try:
+            ensure_backup_dir()
+            if os.path.exists(DATA_FILE):
+                timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+                backup_path = os.path.join(BACKUP_DIR, f"backup_{timestamp}.json")
+                shutil.copy2(DATA_FILE, backup_path)
+
+            temp_file = DATA_FILE + ".tmp"
+            with open(temp_file, "w") as f:
+                json.dump(data, f, indent=2)
+
+            os.replace(temp_file, DATA_FILE)
+            print(f"✅ Saved {len(data)} businesses")
+            return True
+        except Exception as e:
+            logging.error(f"Failed to save businesses: {e}")
+            return False
+
+def load_metrics_history():
+    if os.path.exists(METRICS_FILE):
+        try:
+            with open(METRICS_FILE, "r") as f:
+                return json.load(f)
+        except Exception as e:
+            logging.error(f"Failed to load metrics: {e}")
+    return {}
+
+def save_metrics_history(history):
+    try:
+        with open(METRICS_FILE, "w") as f:
+            json.dump(history, f, indent=2)
+    except Exception as e:
+        logging.error(f"Failed to save metrics: {e}")
+
+BUSINESSES = load_businesses()
+METRICS_HISTORY = load_metrics_history()
+
+DAILY_METRICS = defaultdict(lambda: {
+    'date': datetime.now().date(),
+    'total_messages': 0,
+    'unique_customers': set(),
+    'alerts_triggered': 0,
+    'last_reset': datetime.now().date(),
+    'payments_verified': 0,
+    'unattended_chats': 0
+})
+
+# -----------------------------------------------------------
+# 📱 TWILIO TEMPLATE MESSAGING (FIXED STRING HANDLING)
+# -----------------------------------------------------------
+
+def send_template_message(phone, template_sid, variables=None):
+    """
+    Send WhatsApp message using Meta-approved Content Template.
+    FIXED: Proper string handling for Twilio API
+    """
+    if not TWILIO_ACCOUNT_SID or not TWILIO_AUTH_TOKEN or not TWILIO_WHATSAPP_NUMBER:
+        print("❌ Missing Twilio credentials")
+        return False
+
+    try:
+        from requests.auth import HTTPBasicAuth
+
+        url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_ACCOUNT_SID}/Messages.json"
+
+        # Clean phone number - ensure it's a string
+        clean_phone = re.sub(r'\D', '', str(phone))
+        to_number = f"whatsapp:+{clean_phone}"
+
+        # Clean from number
+        from_number = str(TWILIO_WHATSAPP_NUMBER).strip()
+        if not from_number.startswith('whatsapp:'):
+            from_number = f"whatsapp:{from_number}" if from_number.startswith('+') else f"whatsapp:+{from_number}"
+
+        payload = {
+            "From": from_number,
+            "To": to_number,
+            "ContentSid": str(template_sid),
+        }
+
+        # CRITICAL FIX: Convert all variables to strings
+        if variables:
+            string_variables = {str(k): str(v) for k, v in variables.items()}
+            payload["ContentVariables"] = json.dumps(string_variables)
+
+        print(f"📤 Sending template {template_sid[:8]}... to +{clean_phone}")
+        if variables:
+            print(f"   Variables: {variables}")
+
+        response = requests.post(
+            url, 
+            data=payload,
+            auth=HTTPBasicAuth(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN),
+            timeout=10
+        )
+
+        if response.status_code in [200, 201]:
+            print(f"✅ Template message sent to +{clean_phone}")
+            return True
+        else:
+            print(f"❌ Twilio API error: {response.status_code}")
+            print(f"   Response: {response.text}")
+            logging.error(f"Template send failed: {response.text}")
+            return False
+
+    except Exception as e:
+        print(f"❌ send_template_message error: {e}")
+        logging.exception("Template send exception")
+        return False
+
+def send_admin_notification(title, message):
+    """Send notification to admin"""
+    if ADMIN_PHONE:
+        clean_admin_phone = re.sub(r'\D', '', str(ADMIN_PHONE))
+        # Use welcome template for admin notifications
+        template_vars = {
+            '1': str(title),
+            '2': 'Admin',
+            '3': datetime.now().strftime('%b %d, %Y')
+        }
+        send_template_message(clean_admin_phone, TEMPLATE_WELCOME, template_vars)
+    print(f"[ADMIN] {title}: {message}")
+
+# -----------------------------------------------------------
+# 📊 AUTOMATED REPORTING SYSTEM (UPDATED TEMPLATES)
+# -----------------------------------------------------------
+
+def send_daily_report(business_id, business, line):
+    """Send automated daily report - UPDATED template"""
+    try:
+        owner_phone = business.get('owner_phone')
+        business_name = business.get('business_name', 'Your Business')
+        staff_name = line.get('staff_name', 'Staff')
+        line_phone = line.get('phone')
+        
+        if not owner_phone or not line_phone:
+            return False
+        
+        # Check subscription
+        is_active, sub_message = check_subscription(business)
+        if not is_active:
+            print(f"⏭️ Skipping report for {business_name} - {sub_message}")
+            return False
+        
+        # Get today's metrics
+        metrics = DAILY_METRICS.get(line_phone, {})
+        total_messages = metrics.get('total_messages', 0)
+        unique_customers = len(metrics.get('unique_customers', set()))
+        alerts = metrics.get('alerts_triggered', 0)
+        payments_verified = metrics.get('payments_verified', 0)
+        
+        # NEW Template Variables (vetta_daily_report)
+        today = datetime.now().strftime('%B %d, %Y')
+        status_msg = '✅ All clear - no suspicious activity' if alerts == 0 else f'⚠️ {alerts} security alerts detected'
+        
+        template_vars = {
+            '1': str(business_name),           # Account name
+            '2': str(today),                   # Date
+            '3': str(total_messages),          # Messages processed
+            '4': str(unique_customers),        # Customers served
+            '5': str(alerts),                  # Security alerts
+            '6': str(payments_verified),       # Payments verified
+            '7': str(status_msg)               # Status
+        }
+        
+        # Send with new template
+        success = send_template_message(owner_phone, TEMPLATE_DAILY_REPORT, template_vars)
+        
+        if success:
+            if 'automation' not in business:
+                business['automation'] = {}
+            business['automation']['last_daily_report'] = datetime.now().isoformat()
+            save_businesses(BUSINESSES)
+            print(f"✅ Daily report sent to {business_name}")
+        
+        return success
+        
+    except Exception as e:
+        logging.exception(f"Error sending daily report: {e}")
+        return False
+
+def send_weekly_report(business_id, business):
+    """Send automated weekly report"""
+    try:
+        owner_phone = business.get('owner_phone')
+        business_name = business.get('business_name', 'Your Business')
+        
+        if not owner_phone:
+            return False
+        
+        is_active, sub_message = check_subscription(business)
+        if not is_active:
+            print(f"⏭️ Skipping weekly report for {business_name} - {sub_message}")
+            return False
+        
+        # Aggregate metrics
+        total_messages = 0
+        unique_customers_set = set()
+        total_alerts = 0
+        total_payments = 0
+        
+        for line in business.get('whatsapp_lines', []):
+            line_phone = line.get('phone')
+            if line_phone in DAILY_METRICS:
+                metrics = DAILY_METRICS[line_phone]
+                total_messages += metrics.get('total_messages', 0)
+                unique_customers_set.update(metrics.get('unique_customers', set()))
+                total_alerts += metrics.get('alerts_triggered', 0)
+                total_payments += metrics.get('payments_verified', 0)
+        
+        week_period = f"{(datetime.now() - timedelta(days=7)).strftime('%b %d')} - {datetime.now().strftime('%b %d, %Y')}"
+        status_msg = '✅ All clear - no suspicious activity' if total_alerts == 0 else f'⚠️ {total_alerts} security alerts detected'
+        
+        template_vars = {
+            '1': str(business_name),
+            '2': f"Week: {week_period}",
+            '3': str(total_messages),
+            '4': str(len(unique_customers_set)),
+            '5': str(total_alerts),
+            '6': str(total_payments),
+            '7': str(status_msg)
+        }
+        
+        success = send_template_message(owner_phone, TEMPLATE_DAILY_REPORT, template_vars)
+        
+        if success:
+            if 'automation' not in business:
+                business['automation'] = {}
+            business['automation']['last_weekly_report'] = datetime.now().isoformat()
+            save_businesses(BUSINESSES)
+            print(f"✅ Weekly report sent to {business_name}")
+        
+        return success
+        
+    except Exception as e:
+        logging.exception(f"Error sending weekly report: {e}")
+        return False
+
+def send_monthly_report(business_id, business):
+    """Send automated monthly report"""
+    try:
+        owner_phone = business.get('owner_phone')
+        business_name = business.get('business_name', 'Your Business')
+        
+        if not owner_phone:
+            return False
+        
+        is_active, sub_message = check_subscription(business)
+        if not is_active:
+            print(f"⏭️ Skipping monthly report for {business_name} - {sub_message}")
+            return False
+        
+        # Aggregate metrics
+        total_messages = 0
+        unique_customers_set = set()
+        total_alerts = 0
+        total_payments = 0
+        
+        for line in business.get('whatsapp_lines', []):
+            line_phone = line.get('phone')
+            if line_phone in DAILY_METRICS:
+                metrics = DAILY_METRICS[line_phone]
+                total_messages += metrics.get('total_messages', 0)
+                unique_customers_set.update(metrics.get('unique_customers', set()))
+                total_alerts += metrics.get('alerts_triggered', 0)
+                total_payments += metrics.get('payments_verified', 0)
+        
+        month_period = f"{(datetime.now() - timedelta(days=30)).strftime('%b %d')} - {datetime.now().strftime('%b %d, %Y')}"
+        status_msg = '✅ All clear - no suspicious activity' if total_alerts == 0 else f'⚠️ {total_alerts} security alerts detected'
+        
+        template_vars = {
+            '1': str(business_name),
+            '2': f"Month: {month_period}",
+            '3': str(total_messages),
+            '4': str(len(unique_customers_set)),
+            '5': str(total_alerts),
+            '6': str(total_payments),
+            '7': str(status_msg)
+        }
+        
+        success = send_template_message(owner_phone, TEMPLATE_DAILY_REPORT, template_vars)
+        
+        if success:
+            if 'automation' not in business:
+                business['automation'] = {}
+            business['automation']['last_monthly_report'] = datetime.now().isoformat()
+            save_businesses(BUSINESSES)
+            print(f"✅ Monthly report sent to {business_name}")
+        
+        return success
+        
+    except Exception as e:
+        logging.exception(f"Error sending monthly report: {e}")
+        return False
+
+def send_all_daily_reports():
+    """Send daily reports to all active businesses"""
+    print(f"\n{'='*60}")
+    print(f"📊 AUTOMATED DAILY REPORTS - {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+    print(f"{'='*60}")
+    
+    sent_count = 0
+    for biz_id, business in BUSINESSES.items():
+        for line in business.get('whatsapp_lines', []):
+            if send_daily_report(biz_id, business, line):
+                sent_count += 1
+    
+    print(f"✅ Sent {sent_count} daily reports\n")
+    return sent_count
+
+def send_all_weekly_reports():
+    """Send weekly reports to all active businesses"""
+    print(f"\n{'='*60}")
+    print(f"📊 AUTOMATED WEEKLY REPORTS - {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+    print(f"{'='*60}")
+    
+    sent_count = 0
+    for biz_id, business in BUSINESSES.items():
+        if send_weekly_report(biz_id, business):
+            sent_count += 1
+    
+    print(f"✅ Sent {sent_count} weekly reports\n")
+    return sent_count
+
+def send_all_monthly_reports():
+    """Send monthly reports to all active businesses"""
+    print(f"\n{'='*60}")
+    print(f"📊 AUTOMATED MONTHLY REPORTS - {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+    print(f"{'='*60}")
+    
+    sent_count = 0
+    for biz_id, business in BUSINESSES.items():
+        if send_monthly_report(biz_id, business):
+            sent_count += 1
+    
+    print(f"✅ Sent {sent_count} monthly reports\n")
+    return sent_count
+
+# -----------------------------------------------------------
+# 🆔 BUSINESS ID MANAGEMENT
+# -----------------------------------------------------------
+
+def generate_business_id(owner_phone):
+    """Generate unique business ID"""
+    clean_phone = re.sub(r'\D', '', str(owner_phone))
+    timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
+    return f"BIZ_{clean_phone}_{timestamp}"
+
+def find_business_by_owner(owner_phone):
+    """Find business by owner phone"""
+    clean_owner = re.sub(r'\D', '', str(owner_phone))
+    for biz_id, biz in BUSINESSES.items():
+        if re.sub(r'\D', '', str(biz.get('owner_phone', ''))) == clean_owner:
+            return biz_id, biz
+    return None, None
+
+def find_business_by_whatsapp_line(whatsapp_phone):
+    """Find business and line by WhatsApp number"""
+    clean_wa = re.sub(r'\D', '', str(whatsapp_phone))
+    for biz_id, biz in BUSINESSES.items():
+        for line in biz.get('whatsapp_lines', []):
+            if re.sub(r'\D', '', str(line.get('phone', ''))) == clean_wa:
+                return biz_id, biz, line
+    return None, None, None
+
+# -----------------------------------------------------------
+# 📊 SUBSCRIPTION MANAGEMENT
+# -----------------------------------------------------------
+
+def check_subscription(business):
+    """Check subscription status"""
+    subscription = business.get('subscription', {})
+    status = subscription.get('status', 'trial')
+    expiry_date_str = subscription.get('expiry_date')
+
+    if status == 'active':
+        if expiry_date_str:
+            try:
+                expiry_date = datetime.fromisoformat(expiry_date_str).date()
+                if datetime.now().date() > expiry_date:
+                    return False, "Subscription expired"
+                days_left = (expiry_date - datetime.now().date()).days
+                if days_left <= 7:
+                    return True, f"Expires in {days_left} days"
+            except:
+                pass
+        return True, "Active"
+
+    elif status == 'trial':
+        if expiry_date_str:
+            try:
+                expiry_date = datetime.fromisoformat(expiry_date_str).date()
+                if datetime.now().date() > expiry_date:
+                    return False, "Trial ended"
+                days_left = (expiry_date - datetime.now().date()).days
+                return True, f"Trial - {days_left} days left"
+            except:
+                pass
+        return True, "Trial active"
+
+    return False, "Subscription expired"
+
+def initialize_paystack_payment(email, amount, business_id):
+    """Initialize Paystack payment"""
+    if not PAYSTACK_SECRET_KEY:
+        return None
+
+    try:
+        url = "https://api.paystack.co/transaction/initialize"
+        headers = {
+            "Authorization": f"Bearer {PAYSTACK_SECRET_KEY}",
+            "Content-Type": "application/json"
+        }
+
+        data = {
+            "email": email,
+            "amount": amount * 100,
+            "reference": f"VETTA_{business_id}_{datetime.now().strftime('%Y%m%d%H%M%S')}",
+            "callback_url": f"{request.host_url}payment/verify",
+            "metadata": {
+                "business_id": business_id,
+                "plan": "monthly" if amount == 5000 else "annual"
+            }
+        }
+
+        response = requests.post(url, json=data, headers=headers)
+
+        if response.status_code == 200:
+            result = response.json()
+            if result.get('status'):
+                return result['data']['authorization_url']
+
+        return None
+
+    except Exception as e:
+        logging.error(f"Paystack init error: {e}")
+        return None
+
+# -----------------------------------------------------------
+# 🔍 FRAUD DETECTION (UPDATED TEMPLATE)
+# -----------------------------------------------------------
+
+def detect_fraud(message, business, line, customer_phone):
+    """Detect unauthorized accounts - UPDATED with new template"""
+    try:
+        business_name = business.get('business_name', 'Unknown')
+        staff_name = line.get('staff_name', 'Unassigned Staff')
+        approved_patterns = line.get('approved_accounts', [])
+        owner_phone = business.get('owner_phone')
+        line_phone = line.get('phone')
+
+        detected_accounts = re.findall(r'\b\d{10}\b', message)
+
+        if not detected_accounts:
+            return False
+
+        approved_account_numbers = []
+        for pattern in approved_patterns:
+            match = re.search(r'\b\d{10}\b', pattern)
+            if match:
+                approved_account_numbers.append(match.group(0))
+
+        unauthorized_accounts = [acc for acc in detected_accounts if acc not in approved_account_numbers]
+
+        if not unauthorized_accounts:
+            if line_phone:
+                DAILY_METRICS[line_phone]['payments_verified'] += 1
+            return False
+
+        # FRAUD DETECTED - Use NEW template (vetta_fraud_alert_v2)
+        alert_time = datetime.now().strftime('%Y-%m-%d %H:%M')
+        alert_id = f"VFALT_{datetime.now().strftime('%Y%m%d%H%M%S')}"
+        unauthorized_list = ', '.join(unauthorized_accounts)
+
+        if owner_phone:
+            template_vars = {
+                '1': str(business_name),           # Account
+                '2': str(staff_name),              # Staff
+                '3': str(alert_time),              # Time
+                '4': str(unauthorized_list),       # Unauthorized account
+                '5': str(customer_phone),          # Customer
+                '6': str(alert_id)                 # Report ID
+            }
+            send_template_message(owner_phone, TEMPLATE_FRAUD_ALERT, template_vars)
+
+        if line_phone:
+            DAILY_METRICS[line_phone]['alerts_triggered'] += 1
+
+        return True
+
+    except Exception as e:
+        logging.exception("Error in detect_fraud")
+        return False
+
+# -----------------------------------------------------------
+# 💬 TWILIO WEBHOOK
+# -----------------------------------------------------------
+
+@app.route("/webhook", methods=["GET", "POST"])
+def webhook():
+    """Handle incoming WhatsApp messages"""
+
+    if request.method == "GET":
+        return "Webhook Active - Vetta V6.1", 200
+
+    try:
+        data = request.form.to_dict()
+        print(f"📥 Webhook: {data}")
+
+        from_number = data.get("From", "")
+        to_number = data.get("To", "")
+        message_text = data.get("Body", "")
+
+        customer_phone = re.sub(r'\D', '', from_number)
+        to_business_phone = re.sub(r'\D', '', to_number)
+
+        if not customer_phone or not message_text:
+            return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200
+
+        # Find business and line
+        biz_id, business, line = find_business_by_whatsapp_line(to_business_phone)
+
+        if not business or not line:
+            print(f"❌ No business found for {to_business_phone}")
+            return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200
+
+        line_phone = line.get('phone')
+
+        # Update metrics
+        if line_phone:
+            if line_phone not in DAILY_METRICS or DAILY_METRICS[line_phone]['last_reset'] != datetime.now().date():
+                DAILY_METRICS[line_phone] = {
+                    'date': datetime.now().date(),
+                    'total_messages': 0,
+                    'unique_customers': set(),
+                    'alerts_triggered': 0,
+                    'last_reset': datetime.now().date(),
+                    'payments_verified': 0,
+                    'unattended_chats': 0
+                }
+
+            DAILY_METRICS[line_phone]['total_messages'] += 1
+            DAILY_METRICS[line_phone]['unique_customers'].add(customer_phone)
+
+        # Check for fraud
+        detect_fraud(message_text, business, line, customer_phone)
+
+        return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 200
+
+    except Exception as e:
+        logging.exception("Webhook error")
+        return '<?xml version="1.0" encoding="UTF-8"?><Response></Response>', 500
+
+# -----------------------------------------------------------
+# 🌐 FRONTEND
+# -----------------------------------------------------------
+
+@app.route("/")
+def home():
+    return render_template_string("""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>Vetta - WhatsApp Business Protection</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <style>
+            * { margin: 0; padding: 0; box-sizing: border-box; }
+            body { 
+                font-family: -apple-system, sans-serif;
+                background: linear-gradient(135deg, #128C7E 0%, #075E54 100%);
+                min-height: 100vh;
+                padding: 20px;
+            }
+            .container {
+                max-width: 500px;
+                margin: 40px auto;
+                background: white;
+                border-radius: 20px;
+                padding: 40px;
+                text-align: center;
+                box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            }
+            .logo { font-size: 80px; margin-bottom: 20px; }
+            h1 { color: #128C7E; font-size: 42px; margin-bottom: 10px; }
+            .tagline { color: #666; font-size: 18px; margin-bottom: 30px; }
+            .features {
+                background: #f8f9fa;
+                padding: 25px;
+                border-radius: 12px;
+                margin: 30px 0;
+                text-align: left;
+            }
+            .features h3 { color: #128C7E; margin-bottom: 15px; }
+            .feature-item {
+                padding: 12px 0;
+                font-size: 16px;
+                color: #333;
+            }
+            .feature-item::before {
+                content: "✓ ";
+                color: #25D366;
+                font-weight: bold;
+                margin-right: 8px;
+            }
+            .btn {
+                display: block;
+                background: #25D366;
+                color: white;
+                padding: 18px;
+                border-radius: 12px;
+                text-decoration: none;
+                font-size: 18px;
+                font-weight: 600;
+                margin: 15px 0;
+                transition: all 0.3s;
+            }
+            .btn:hover { background: #128C7E; transform: translateY(-2px); }
+            .btn-secondary {
+                background: #075E54;
+            }
+            .stats {
+                margin-top: 30px;
+                padding-top: 30px;
+                border-top: 2px solid #f0f0f0;
+            }
+            .stat-number {
+                font-size: 48px;
+                font-weight: bold;
+                color: #128C7E;
+            }
+            .stat-label {
+                color: #666;
+                font-size: 14px;
+                margin-top: 5px;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="logo">🛡️</div>
+            <h1>VETTA</h1>
+            <p class="tagline">Stop Fraud on Your WhatsApp Business</p>
+
+            <div class="features">
+                <h3>🎯 What We Do:</h3>
+                <div class="feature-item">Catch staff sharing wrong account numbers</div>
+                <div class="feature-item">Get instant fraud alerts on your phone</div>
+                <div class="feature-item">Monitor multiple WhatsApp lines</div>
+                <div class="feature-item">Daily reports on your business</div>
+            </div>
+
+            <a href="/register" class="btn">🚀 Start Free Trial (30 Days)</a>
+            <a href="/manage" class="btn btn-secondary">⚙️ Manage My Business</a>
+
+            <div class="stats">
+                <div class="stat-number">{{ business_count }}</div>
+                <div class="stat-label">Businesses Protected</div>
+            </div>
+        </div>
+    </body>
+    </html>
+    """, business_count=len(BUSINESSES))
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    """Registration - Staff name now OPTIONAL"""
+    if request.method == "POST":
+        try:
+            # Get form data
+            business_name = request.form.get("business_name", "").strip()
+            owner_phone = re.sub(r'\D', '', request.form.get("owner_phone", "").strip())
+            owner_email = request.form.get("owner_email", "").strip().lower()
+
+            # First WhatsApp line
+            line1_phone = re.sub(r'\D', '', request.form.get("line1_phone", "").strip())
+            line1_staff = request.form.get("line1_staff", "").strip()  # NOW OPTIONAL
+            line1_bank = request.form.get("line1_bank", "").strip().upper()
+            line1_account = re.sub(r'\D', '', request.form.get("line1_account", "").strip())
+            line1_name = request.form.get("line1_name", "").strip().upper()
+
+            # Validations
+            if not business_name or not owner_phone or not line1_phone:
+                return "❌ Business name, owner phone, and WhatsApp line are required", 400
+
+            if not
