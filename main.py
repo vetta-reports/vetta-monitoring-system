@@ -838,11 +838,18 @@ def register():
             save_businesses(BUSINESSES)
 
             # Send welcome message using template
+            start_date = datetime.now().strftime('%B %d, %Y')
             template_vars = {
-                '1': str(business_name),  # Business name
-                '2': str(line1_staff)     # Staff name
+                "1": business_name,
+                "2": business_name,        # same value for the second placeholder
+                "3": owner_phone,
+                "4": start_date
             }
-            send_template_message(owner_phone, TEMPLATE_WELCOME, template_vars)
+            send_template_message(
+                owner_phone,
+                TEMPLATE_WELCOME,
+                template_vars
+            )
 
             # Notify admin
             send_admin_notification(
