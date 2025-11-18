@@ -15,6 +15,7 @@ from email import encoders
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 import io
+from whatsapp_service import WhatsAppService
 
 # -----------------------------------------------------------
 # 🔧 CONFIGURATION - VETTA V6.1 (Updated Templates)
@@ -45,6 +46,13 @@ METRICS_FILE = "metrics_history.json"
 BACKUP_DIR = "backups"
 
 data_lock = Lock()
+
+# Initialize WhatsApp Service
+wa = WhatsAppService(
+    TWILIO_ACCOUNT_SID,
+    TWILIO_AUTH_TOKEN,
+    "whatsapp:+2347055635507"
+)
 
 logging.basicConfig(
     filename='vetta_errors.log', 
@@ -827,18 +835,17 @@ def register():
             BUSINESSES[business_id] = business_data
             save_businesses(BUSINESSES)
 
-            # Send welcome message using template
+            # Send welcome message using WhatsApp Service
             start_date = datetime.now().strftime('%B %d, %Y')
-            template_vars = {
-                "1": business_name,
-                "2": business_name,        # same value for the second placeholder
-                "3": owner_phone,
-                "4": start_date
-            }
-            send_template_message(
-                owner_phone,
-                TEMPLATE_WELCOME,
-                template_vars
+            wa.send_template(
+                to_number=owner_phone,
+                template_name="welcome_alert",
+                variables={
+                    "1": business_name,
+                    "2": business_name,
+                    "3": owner_phone,
+                    "4": start_date
+                }
             )
 
             # Notify admin
