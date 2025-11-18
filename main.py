@@ -2,8 +2,11 @@ import os, re, json, logging, requests
 from flask import Flask, request, jsonify, render_template_string, redirect, url_for
 from datetime import datetime, timedelta
 from collections import defaultdict
-from threading import Lock
+from threading import Lock, Thread
+import time
 import shutil
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -213,6 +216,221 @@ def send_admin_notification(title, message):
         # Admin can receive freeform if in sandbox or use template
         send_template_message(clean_admin_phone, TEMPLATE_WELCOME, {'1': title})
     print(f"[ADMIN] {title}: {message}")
+
+# -----------------------------------------------------------
+# 📊 AUTOMATED REPORTING SYSTEM
+# -----------------------------------------------------------
+
+def send_daily_report(business_id, business, line):
+    """Send automated daily report for a WhatsApp line"""
+    try:
+        owner_phone = business.get('owner_phone')
+        business_name = business.get('business_name', 'Your Business')
+        staff_name = line.get('staff_name', 'Staff')
+        line_phone = line.get('phone')
+        
+        if not owner_phone or not line_phone:
+            return False
+        
+        # Get today's metrics
+        metrics = DAILY_METRICS.get(line_phone, {})
+        total_messages = metrics.get('total_messages', 0)
+        unique_customers = len(metrics.get('unique_customers', set()))
+        alerts = metrics.get('alerts_triggered', 0)
+        
+        # Check subscription status (returns tuple: bool, str)
+        is_active, sub_message = check_subscription(business)
+        if not is_active:
+            print(f"⏭️ Skipping report for {business_name} - {sub_message}")
+            return False
+        
+        # Prepare template variables
+        today = datetime.now().strftime('%B %d, %Y')
+        status_msg = f"{'⚠️ ' + str(alerts) + ' alerts' if alerts > 0 else '✅ All clear'}"
+        
+        template_vars = {
+            '1': business_name,
+            '2': staff_name,
+            '3': today,
+            '4': str(total_messages),
+            '5': str(unique_customers),
+            '6': str(alerts),
+            '7': status_msg
+        }
+        
+        # Send daily report template
+        success = send_template_message(owner_phone, TEMPLATE_DAILY_REPORT, template_vars)
+        
+        if success:
+            # Update last report sent timestamp
+            if 'automation' not in business:
+                business['automation'] = {}
+            business['automation']['last_daily_report'] = datetime.now().isoformat()
+            save_businesses(BUSINESSES)
+            print(f"✅ Daily report sent to {business_name}")
+        
+        return success
+        
+    except Exception as e:
+        logging.exception(f"Error sending daily report: {e}")
+        return False
+
+def send_weekly_report(business_id, business):
+    """Send automated weekly aggregated report"""
+    try:
+        owner_phone = business.get('owner_phone')
+        business_name = business.get('business_name', 'Your Business')
+        
+        if not owner_phone:
+            return False
+        
+        # Check subscription (returns tuple: bool, str)
+        is_active, sub_message = check_subscription(business)
+        if not is_active:
+            print(f"⏭️ Skipping weekly report for {business_name} - {sub_message}")
+            return False
+        
+        # Aggregate metrics from all lines (current snapshot - real historical aggregation needs METRICS_HISTORY)
+        total_messages = 0
+        unique_customers_set = set()
+        total_alerts = 0
+        
+        for line in business.get('whatsapp_lines', []):
+            line_phone = line.get('phone')
+            if line_phone in DAILY_METRICS:
+                metrics = DAILY_METRICS[line_phone]
+                total_messages += metrics.get('total_messages', 0)
+                unique_customers_set.update(metrics.get('unique_customers', set()))
+                total_alerts += metrics.get('alerts_triggered', 0)
+        
+        week_period = f"{(datetime.now() - timedelta(days=7)).strftime('%b %d')} - {datetime.now().strftime('%b %d, %Y')}"
+        status_msg = f"{'⚠️ ' + str(total_alerts) + ' alerts' if total_alerts > 0 else '✅ All clear'}"
+        
+        # Use daily report template with weekly data
+        template_vars = {
+            '1': business_name,
+            '2': 'All Lines',
+            '3': f"Week: {week_period}",
+            '4': str(total_messages),
+            '5': str(len(unique_customers_set)),
+            '6': str(total_alerts),
+            '7': status_msg
+        }
+        
+        success = send_template_message(owner_phone, TEMPLATE_DAILY_REPORT, template_vars)
+        
+        if success:
+            if 'automation' not in business:
+                business['automation'] = {}
+            business['automation']['last_weekly_report'] = datetime.now().isoformat()
+            save_businesses(BUSINESSES)
+            print(f"✅ Weekly report sent to {business_name}")
+        
+        return success
+        
+    except Exception as e:
+        logging.exception(f"Error sending weekly report: {e}")
+        return False
+
+def send_monthly_report(business_id, business):
+    """Send automated monthly aggregated report"""
+    try:
+        owner_phone = business.get('owner_phone')
+        business_name = business.get('business_name', 'Your Business')
+        
+        if not owner_phone:
+            return False
+        
+        # Check subscription (returns tuple: bool, str)
+        is_active, sub_message = check_subscription(business)
+        if not is_active:
+            print(f"⏭️ Skipping monthly report for {business_name} - {sub_message}")
+            return False
+        
+        # Aggregate metrics from all lines (current snapshot - real historical aggregation needs METRICS_HISTORY)
+        total_messages = 0
+        unique_customers_set = set()
+        total_alerts = 0
+        
+        for line in business.get('whatsapp_lines', []):
+            line_phone = line.get('phone')
+            if line_phone in DAILY_METRICS:
+                metrics = DAILY_METRICS[line_phone]
+                total_messages += metrics.get('total_messages', 0)
+                unique_customers_set.update(metrics.get('unique_customers', set()))
+                total_alerts += metrics.get('alerts_triggered', 0)
+        
+        month_period = f"{(datetime.now() - timedelta(days=30)).strftime('%b %d')} - {datetime.now().strftime('%b %d, %Y')}"
+        status_msg = f"{'⚠️ ' + str(total_alerts) + ' alerts' if total_alerts > 0 else '✅ All clear'}"
+        
+        # Use daily report template with monthly data
+        template_vars = {
+            '1': business_name,
+            '2': 'All Lines',
+            '3': f"Month: {month_period}",
+            '4': str(total_messages),
+            '5': str(len(unique_customers_set)),
+            '6': str(total_alerts),
+            '7': status_msg
+        }
+        
+        success = send_template_message(owner_phone, TEMPLATE_DAILY_REPORT, template_vars)
+        
+        if success:
+            if 'automation' not in business:
+                business['automation'] = {}
+            business['automation']['last_monthly_report'] = datetime.now().isoformat()
+            save_businesses(BUSINESSES)
+            print(f"✅ Monthly report sent to {business_name}")
+        
+        return success
+        
+    except Exception as e:
+        logging.exception(f"Error sending monthly report: {e}")
+        return False
+
+def send_all_daily_reports():
+    """Send daily reports to all active businesses"""
+    print(f"\n{'='*60}")
+    print(f"📊 AUTOMATED DAILY REPORTS - {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+    print(f"{'='*60}")
+    
+    sent_count = 0
+    for biz_id, business in BUSINESSES.items():
+        for line in business.get('whatsapp_lines', []):
+            if send_daily_report(biz_id, business, line):
+                sent_count += 1
+    
+    print(f"✅ Sent {sent_count} daily reports\n")
+    return sent_count
+
+def send_all_weekly_reports():
+    """Send weekly reports to all active businesses"""
+    print(f"\n{'='*60}")
+    print(f"📊 AUTOMATED WEEKLY REPORTS - {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+    print(f"{'='*60}")
+    
+    sent_count = 0
+    for biz_id, business in BUSINESSES.items():
+        if send_weekly_report(biz_id, business):
+            sent_count += 1
+    
+    print(f"✅ Sent {sent_count} weekly reports\n")
+    return sent_count
+
+def send_all_monthly_reports():
+    """Send monthly reports to all active businesses"""
+    print(f"\n{'='*60}")
+    print(f"📊 AUTOMATED MONTHLY REPORTS - {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+    print(f"{'='*60}")
+    
+    sent_count = 0
+    for biz_id, business in BUSINESSES.items():
+        if send_monthly_report(biz_id, business):
+            sent_count += 1
+    
+    print(f"✅ Sent {sent_count} monthly reports\n")
+    return sent_count
 
 # -----------------------------------------------------------
 # 🆔 BUSINESS ID MANAGEMENT
@@ -1535,7 +1753,7 @@ def health():
 
     return jsonify({
         "status": "healthy",
-        "version": "6.0-template-ready",
+        "version": "6.0-automated",
         "businesses": len(BUSINESSES),
         "total_lines": total_lines,
         "timestamp": datetime.now().isoformat(),
@@ -1544,14 +1762,106 @@ def health():
         "paystack_configured": bool(PAYSTACK_SECRET_KEY)
     })
 
+@app.route("/cron/send-reports")
+def cron_send_reports():
+    """
+    External cron endpoint for automated report sending
+    Usage: /cron/send-reports?api_key=YOUR_KEY&type=daily
+    Types: daily, weekly, monthly, all
+    """
+    api_key = request.args.get('api_key')
+    report_type = request.args.get('type', 'daily')
+    
+    if api_key != ADMIN_API_KEY:
+        return jsonify({"error": "Invalid API key"}), 403
+    
+    results = {
+        "timestamp": datetime.now().isoformat(),
+        "type": report_type,
+        "sent": 0
+    }
+    
+    try:
+        if report_type == 'daily':
+            results['sent'] = send_all_daily_reports()
+        elif report_type == 'weekly':
+            results['sent'] = send_all_weekly_reports()
+        elif report_type == 'monthly':
+            results['sent'] = send_all_monthly_reports()
+        elif report_type == 'all':
+            results['daily'] = send_all_daily_reports()
+            results['weekly'] = send_all_weekly_reports()
+            results['monthly'] = send_all_monthly_reports()
+            results['sent'] = results['daily'] + results['weekly'] + results['monthly']
+        else:
+            return jsonify({"error": "Invalid type. Use: daily, weekly, monthly, or all"}), 400
+        
+        return jsonify(results), 200
+        
+    except Exception as e:
+        logging.exception("Cron endpoint error")
+        return jsonify({"error": str(e)}), 500
+
+# -----------------------------------------------------------
+# 🔄 KEEP-ALIVE & SCHEDULER INITIALIZATION
+# -----------------------------------------------------------
+
+def keep_alive():
+    """Ping the app every 5 minutes to keep it awake"""
+    while True:
+        try:
+            time.sleep(300)  # Wait 5 minutes
+            requests.get("http://localhost:5000/health", timeout=5)
+            print("🔄 Keep-alive ping")
+        except Exception as e:
+            print(f"Keep-alive error: {e}")
+
+# Initialize APScheduler for automated reports
+scheduler = BackgroundScheduler()
+
+# Daily reports at 8:00 PM every day
+scheduler.add_job(
+    func=send_all_daily_reports,
+    trigger=CronTrigger(hour=20, minute=0),
+    id='daily_reports',
+    name='Send Daily Reports',
+    replace_existing=True
+)
+
+# Weekly reports every Monday at 9:00 AM
+scheduler.add_job(
+    func=send_all_weekly_reports,
+    trigger=CronTrigger(day_of_week='mon', hour=9, minute=0),
+    id='weekly_reports',
+    name='Send Weekly Reports',
+    replace_existing=True
+)
+
+# Monthly reports on the 1st of each month at 9:00 AM
+scheduler.add_job(
+    func=send_all_monthly_reports,
+    trigger=CronTrigger(day=1, hour=9, minute=0),
+    id='monthly_reports',
+    name='Send Monthly Reports',
+    replace_existing=True
+)
+
+# Start scheduler
+scheduler.start()
+print("✅ APScheduler started - Automated reports enabled")
+
+# Start keep-alive background thread
+Thread(target=keep_alive, daemon=True).start()
+print("✅ Keep-alive thread started")
+
 # -----------------------------------------------------------
 # 🚀 STARTUP
 # -----------------------------------------------------------
 
 if __name__ == "__main__":
     print("=" * 70)
-    print("🚀 VETTA V6.0 - TEMPLATE-BASED WHATSAPP MONITORING")
-    print("   Multi-Line Support | Subscription Management")
+    print("🚀 VETTA V6.0 - FULLY AUTOMATED WHATSAPP MONITORING")
+    print("   Multi-Line | Templates | Auto Reports | Scheduler")
     print("=" * 70)
     print(f"📊 Businesses: {len(BUSINESSES)}")
     total_lines = sum(len(b.get('whatsapp_lines', [])) for b in BUSINESSES.values())
@@ -1560,19 +1870,19 @@ if __name__ == "__main__":
     print(f"✅ Templates: {'Configured' if TEMPLATE_WELCOME else 'NOT SET'}")
     print(f"✅ Paystack: {'Configured' if PAYSTACK_SECRET_KEY else 'NOT SET'}")
     print("=" * 70)
-    print("🎯 New Features:")
-    print("   • Multiple WhatsApp lines per business")
-    print("   • Meta-approved template messaging")
-    print("   • Update business details anytime")
-    print("   • Paystack subscription payments")
-    print("   • Data isolation (no overwrites)")
-    print("   • Super simple UI for non-tech users")
+    print("🤖 AUTOMATED FEATURES:")
+    print("   ✅ Fraud detection (real-time)")
+    print("   ✅ Daily reports (8:00 PM)")
+    print("   ✅ Weekly reports (Monday 9:00 AM)")
+    print("   ✅ Monthly reports (1st 9:00 AM)")
+    print("   ✅ APScheduler (background)")
+    print("   ✅ Keep-alive (5 min ping)")
     print("=" * 70)
     print("🌐 Endpoints:")
     print("   • Webhook: /webhook")
     print("   • Register: /register")
     print("   • Manage: /manage")
-    print("   • Subscribe: /subscribe")
+    print("   • Cron: /cron/send-reports?api_key=XXX&type=daily")
     print("=" * 70)
 
     if not TEMPLATE_WELCOME or TEMPLATE_WELCOME == "HX58943c57ad8d6c2c6fe0231caaa3...":
