@@ -23,6 +23,7 @@ Vetta is a WhatsApp-based business management platform that enables businesses t
    - Business name, Date/Period, Messages, Customers, Alerts, Payments, Status
 
 ### Technical Improvements (V6.1)
+- **Official Twilio SDK** - Migrated from requests library to official Twilio Python SDK for better reliability and error handling
 - **Explicit String Conversion** - All template variables converted to strings: `{str(k): str(v) for k, v in variables.items()}`
 - **Payment Tracking in Reports** - Weekly/monthly reports now include payments_verified aggregation
 - **Improved Status Messages** - Consistent format: "✅ All clear - no suspicious activity" or "⚠️ X security alerts detected"
