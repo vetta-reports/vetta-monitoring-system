@@ -12,7 +12,10 @@ Vetta is a WhatsApp-based business management platform that enables businesses t
    - TEMPLATE_FRAUD_ALERT: HXec45841027b47201dfe6af41cdc007b9 (vetta_fraud_alert_v2)
    - TEMPLATE_DAILY_REPORT: HX9ed4aa0d6fa67f0955d2d8fdbda96c65 (vetta_daily_report)
 
-2. **Optional Staff Names** - Staff name field now optional, defaults to 'Staff' if not provided
+2. **Optional Staff Names** - Staff name field is now fully optional in registration and management
+   - Users can operate the platform themselves without staff
+   - Defaults to 'Staff' if left empty
+   - Works in both registration form and "Add New Line" form
 
 3. **Improved String Handling** - Enhanced template message function with explicit string conversion for all variables
 

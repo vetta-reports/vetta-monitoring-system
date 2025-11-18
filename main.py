@@ -784,8 +784,12 @@ def register():
             line1_account = re.sub(r'\D', '', request.form.get("line1_account", "").strip())
             line1_name = request.form.get("line1_name", "").strip().upper()
 
+            # Set default staff name if not provided
+            if not line1_staff:
+                line1_staff = "Staff"
+            
             # Validations
-            if not business_name or not owner_phone or not line1_phone or not line1_staff:
+            if not business_name or not owner_phone or not line1_phone:
                 return "❌ Please fill all required fields", 400
 
             if not re.match(r"^\d{13}$", owner_phone):
@@ -949,8 +953,8 @@ def register():
                     <input name="line1_phone" type="tel" placeholder="E.g., 2348028950282" required>
                     <div class="help-text">The line your staff uses</div>
 
-                    <label>Staff Name <span class="required">*</span></label>
-                    <input name="line1_staff" placeholder="E.g., Tunde - Sales" required>
+                    <label>Staff Name (Optional)</label>
+                    <input name="line1_staff" placeholder="E.g., Tunde - Sales (leave empty if you operate it yourself)">
                 </div>
 
                 <div class="section">
@@ -1088,7 +1092,11 @@ def manage():
             new_account = re.sub(r'\D', '', request.form.get("new_line_account", "").strip())
             new_name = request.form.get("new_line_name", "").strip().upper()
 
-            if not new_phone or not new_staff or not new_account:
+            # Set default staff name if not provided
+            if not new_staff:
+                new_staff = "Staff"
+
+            if not new_phone or not new_account:
                 return "❌ All fields required", 400
 
             if not re.match(r"^\d{13}$", new_phone):
@@ -1482,8 +1490,8 @@ def manage():
                         <label>WhatsApp Number</label>
                         <input name="new_line_phone" type="tel" placeholder="E.g., 2348028950282" required>
 
-                        <label>Staff Name</label>
-                        <input name="new_line_staff" placeholder="E.g., Jane - Customer Care" required>
+                        <label>Staff Name (Optional)</label>
+                        <input name="new_line_staff" placeholder="E.g., Jane - Customer Care (leave empty if you operate it yourself)">
 
                         <label>Bank Name</label>
                         <input name="new_line_bank" placeholder="E.g., GTBank" required>
