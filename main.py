@@ -155,8 +155,8 @@ DAILY_METRICS = defaultdict(lambda: {
 
 def send_template_message(phone, template_sid, variables=None):
     """
-    Send WhatsApp message using Meta-approved Content Template.
-    Uses official Twilio SDK for reliable message delivery.
+    Send WhatsApp template via Twilio SDK (uniform, validated).
+    Ensures we never send a plain 'body' message by accident.
     """
     if not TWILIO_ACCOUNT_SID or not TWILIO_AUTH_TOKEN or not TWILIO_WHATSAPP_NUMBER:
         print("❌ Missing Twilio credentials")
@@ -164,37 +164,38 @@ def send_template_message(phone, template_sid, variables=None):
 
     try:
         from twilio.rest import Client
-        
-        # Initialize Twilio client
         client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
 
-        # Clean phone number - ensure it's a string
+        # Normalize recipient
         clean_phone = re.sub(r'\D', '', str(phone))
         to_number = f"whatsapp:+{clean_phone}"
 
-        # Clean from number
+        # Normalize sender
         from_number = str(TWILIO_WHATSAPP_NUMBER).strip()
         if not from_number.startswith('whatsapp:'):
             from_number = f"whatsapp:{from_number}" if from_number.startswith('+') else f"whatsapp:+{from_number}"
 
+        # Ensure variables is a dict
+        if variables is None:
+            variables = {}
+
         # Convert all variables to strings
-        content_variables = {}
-        if variables:
-            content_variables = {str(k): str(v) for k, v in variables.items()}
+        content_variables = {str(k): str(v) for k, v in variables.items()}
 
-        print(f"📤 Sending template {template_sid[:8]}... to +{clean_phone}")
-        if variables:
-            print(f"   Variables: {variables}")
+        # Important: Always send content_sid + content_variables. Never send 'body' here.
+        content_vars_json = json.dumps(content_variables)
 
-        # Send message using Twilio SDK
+        print(f"📤 Sending template SID {template_sid} to +{clean_phone}")
+        print(f"   content_variables: {content_vars_json}")
+
         message = client.messages.create(
             from_=from_number,
             to=to_number,
             content_sid=str(template_sid),
-            content_variables=json.dumps(content_variables) if content_variables else None
+            content_variables=content_vars_json
         )
 
-        print(f"✅ Template message sent to +{clean_phone} (SID: {message.sid})")
+        print(f"✅ Template message queued (Twilio SID: {getattr(message, 'sid', 'N/A')})")
         return True
 
     except Exception as e:
