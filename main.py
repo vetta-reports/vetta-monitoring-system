@@ -155,52 +155,90 @@ DAILY_METRICS = defaultdict(lambda: {
 
 def send_template_message(phone, template_sid, variables=None):
     """
-    Send WhatsApp template via Twilio SDK (uniform, validated).
-    Ensures we never send a plain 'body' message by accident.
+    Safe wrapper used by the app. Delegates to wa.send_template (WhatsAppService)
+    Ensures variables are strings, phone is normalized, logs clearly and returns boolean.
     """
-    if not TWILIO_ACCOUNT_SID or not TWILIO_AUTH_TOKEN or not TWILIO_WHATSAPP_NUMBER:
-        print("❌ Missing Twilio credentials")
-        return False
-
     try:
-        from twilio.rest import Client
-        client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
-
-        # Normalize recipient
-        clean_phone = re.sub(r'\D', '', str(phone))
-        to_number = f"whatsapp:+{clean_phone}"
-
-        # Normalize sender
-        from_number = str(TWILIO_WHATSAPP_NUMBER).strip()
-        if not from_number.startswith('whatsapp:'):
-            from_number = f"whatsapp:{from_number}" if from_number.startswith('+') else f"whatsapp:+{from_number}"
-
         # Ensure variables is a dict
         if variables is None:
             variables = {}
 
-        # Convert all variables to strings
-        content_variables = {str(k): str(v) for k, v in variables.items()}
+        # Convert keys and values to strings
+        safe_vars = {str(k): str(v) for k, v in variables.items()}
 
-        # Important: Always send content_sid + content_variables. Never send 'body' here.
-        content_vars_json = json.dumps(content_variables)
+        # Ensure phone has + prefix
+        clean_phone = re.sub(r'\D', '', str(phone))
+        if not clean_phone:
+            print("❌ Empty phone provided to send_template_message")
+            return False
+        if not clean_phone.startswith('+'):
+            # clean_phone contains digits only, ensure + prefix for wa.send_template
+            target_phone = f"+{clean_phone}"
+        else:
+            target_phone = clean_phone
 
-        print(f"📤 Sending template SID {template_sid} to +{clean_phone}")
-        print(f"   content_variables: {content_vars_json}")
+        # Map template_sid to template_name for WhatsAppService (optional)
+        # We'll call wa.send_template with the correct template_name by matching SIDs
+        sid_to_name = {
+            TEMPLATE_WELCOME: "welcome_alert",
+            TEMPLATE_FRAUD_ALERT: "fraud_alert",
+            TEMPLATE_DAILY_REPORT: "daily_report"
+        }
+        template_name = sid_to_name.get(str(template_sid), None)
 
-        message = client.messages.create(
-            from_=from_number,
-            to=to_number,
-            content_sid=str(template_sid),
-            content_variables=content_vars_json
-        )
+        # If template_name known, use the service's validation; else call it directly by SID
+        if template_name:
+            print(f"📤 send_template_message -> using WhatsAppService for template '{template_name}' to {target_phone}")
+            try:
+                msg_sid = wa.send_template(
+                    to_number=target_phone,
+                    template_name=template_name,
+                    variables=safe_vars
+                )
+                if msg_sid:
+                    print(f"✅ wa.send_template OK (msg_sid={msg_sid})")
+                    return True
+                else:
+                    print("❌ wa.send_template returned None/False")
+                    return False
+            except Exception as e:
+                print(f"❌ wa.send_template exception: {e}")
+                logging.exception("wa.send_template error")
+                return False
+        else:
+            # Fallback: call Twilio client directly but still enforce content_sid usage
+            print(f"📤 send_template_message -> fallback direct Twilio send (SID provided) to {target_phone}")
+            try:
+                from twilio.rest import Client
+                client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
 
-        print(f"✅ Template message queued (Twilio SID: {getattr(message, 'sid', 'N/A')})")
-        return True
+                from_number = TWILIO_WHATSAPP_NUMBER
+                if not from_number.startswith("whatsapp:"):
+                    from_number = f"whatsapp:{from_number}" if from_number.startswith("+") else f"whatsapp:+{from_number}"
+
+                content_vars_json = json.dumps(safe_vars)
+
+                print(f"   content_sid: {template_sid}")
+                print(f"   content_variables: {content_vars_json}")
+
+                message = client.messages.create(
+                    from_=from_number,
+                    to=f"whatsapp:{target_phone}",
+                    content_sid=str(template_sid),
+                    content_variables=content_vars_json
+                )
+
+                print(f"✅ Direct Twilio template queued (SID: {getattr(message, 'sid', 'N/A')})")
+                return True
+
+            except Exception as e:
+                print(f"❌ Direct Twilio template send failed: {e}")
+                logging.exception("Direct Twilio send error")
+                return False
 
     except Exception as e:
-        print(f"❌ send_template_message error: {e}")
-        logging.exception("Template send exception")
+        print(f"❌ send_template_message unexpected error: {e}")
+        logging.exception("send_template_message unexpected")
         return False
 
 def send_admin_notification(title, message):
