@@ -1646,8 +1646,12 @@ def test_template():
     try:
         if template_type == "welcome":
             template_sid = TEMPLATE_WELCOME
+            # Approved welcome template requires 4 variables (1 used twice in body)
             variables = {
-                '1': 'Test Business Store'
+                '1': 'Test Business Store',
+                '2': 'Test Business Store',   # duplicate if template uses business twice
+                '3': '+2347012345678',        # monitored line or owner phone (example)
+                '4': datetime.now().strftime('%b %d, %Y')  # started date
             }
             
         elif template_type == "fraud":
