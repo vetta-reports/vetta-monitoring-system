@@ -23,13 +23,13 @@ from whatsapp_service import WhatsAppService
 app = Flask(__name__)
 
 # Environment Variables
-ADMIN_PHONE = os.getenv("ADMIN_PHONE") 
+ADMIN_PHONE = os.getenv("ADMIN_PHONE_NUMBER")  # Updated secret name
 TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
-TWILIO_WHATSAPP_NUMBER = os.getenv("TWILIO_WHATSAPP_NUMBER")
+TWILIO_WHATSAPP_NUMBER = os.getenv("TWILIO_WHATSAPP_NUMBER")  # New: +2348082255802
 
-# NEW Template SIDs (Meta Approved)
-TEMPLATE_WELCOME = "HXbeb61228a9188f6f31128410a94923fc"  # vetta_welcome_alert
+# Meta-Approved Template SIDs (Updated November 2025)
+TEMPLATE_WELCOME = "HXeb05773758cc5230923dc76d76103012"  # vetta_welcome_alert_v2
 TEMPLATE_FRAUD_ALERT = "HXec45841027b47201dfe6af41cdc007b9"  # vetta_fraud_alert_v2
 TEMPLATE_DAILY_REPORT = "HX9ed4aa0d6fa67f0955d2d8fdbda96c65"  # vetta_daily_report
 

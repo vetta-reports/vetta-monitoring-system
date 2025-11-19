@@ -1,0 +1,169 @@
+I need you to rebuild my full main.py file based on the complete requirements below. 
+This includes all messaging templates, secrets, updates, and backend logic.
+
+---------------------------------------------
+SYSTEM OVERVIEW
+---------------------------------------------
+- The backend is a Flask application running on Replit.
+- Users (business owners) register their business by submitting:
+    • business_name
+    • owner_phone
+- The system automatically:
+    • Saves the business
+    • Sends a welcome WhatsApp message
+    • Supports sending fraud alerts, daily reports, weekly reports, and monthly reports
+- All WhatsApp messaging uses Twilio WhatsApp Business API (NOT sandbox).
+- Sender number is now fully activated and ONLINE.
+- The sender number must NEVER be logged into WhatsApp again.
+
+---------------------------------------------
+TWILIO / WHATSAPP CONFIGURATION
+---------------------------------------------
+Replit Secrets include:
+
+TWILIO_ACCOUNT_SID = <value>
+TWILIO_AUTH_TOKEN  = <value>
+TWILIO_WHATSAPP_NUMBER = +2348082255802     ← This is the official WhatsApp sender
+ADMIN_PHONE_NUMBER = +2348028950282         ← Keep this, used for system alerts
+
+TEMPLATE_WELCOME_SID = HXeb05773758cc5230923dc76d76103012
+TEMPLATE_FRAUD_SID   = HXec45841027b47201dfe6af41cdc007b9
+TEMPLATE_DAILY_SID   = HX9ed4aa0d6fa67f0955d2d8fdbda96c65
+
+main.py MUST load all these properly.
+
+---------------------------------------------
+WHATSAPP SERVICE MODULE (already exists)
+---------------------------------------------
+main.py must import:
+
+    from whatsapp_service import WhatsAppService
+
+Initialize WhatsApp service as:
+
+    wa = WhatsAppService(
+        TWILIO_ACCOUNT_SID,
+        TWILIO_AUTH_TOKEN,
+        TWILIO_WHATSAPP_NUMBER
+    )
+
+---------------------------------------------
+PRODUCTION TEMPLATES & VARIABLES
+---------------------------------------------
+
+---------------------------------------------
+1️⃣ WELCOME TEMPLATE
+---------------------------------------------
+Template name: vetta_welcome_alert_v2
+Template SID (secret): TEMPLATE_WELCOME_SID
+Content SID: HXeb05773758cc5230923dc76d76103012
+
+Body:
+“Hello {{1}}, Your VETTA fraud monitoring service is now active.
+
+Configuration:
+- Business: {{2}}
+- Monitored Line: {{3}}
+- Status: Active
+- Started: {{4}}
+
+You will now receive alerts for unauthorized account activity.
+
+This message confirms your business registration is complete.”
+
+Variables:
+{{1}} = Business name
+{{2}} = Business name
+{{3}} = Owner phone number (formatted +234…)
+{{4}} = Start date (format e.g. Jan 12, 2025)
+
+---------------------------------------------
+2️⃣ FRAUD ALERT TEMPLATE
+---------------------------------------------
+Template name: vetta_fraud_alert_v2
+Secret Key: TEMPLATE_FRAUD_SID
+Content SID: HXec45841027b47201dfe6af41cdc007b9
+
+Body:
+“🚨 SECURITY ALERT 
+Account: {{1}} 
+Staff: {{2}} 
+Time: {{3}} 
+UNAUTHORIZED PAYMENT ACCOUNT DETECTED 
+Account Number: {{4}} 
+Customer: {{5}} 
+Action Required: Contact staff immediately. 
+VETTA Security - Report ID: {{6}}. 
+Thank you.”
+
+Variables:
+{{1}} = Business name
+{{2}} = Staff name
+{{3}} = Timestamp
+{{4}} = Account number
+{{5}} = Customer phone (+234…)
+{{6}} = Report ID (e.g. VFALT_0001)
+
+---------------------------------------------
+3️⃣ DAILY REPORT TEMPLATE
+---------------------------------------------
+Template name: vetta_daily_report
+Secrets Key: TEMPLATE_DAILY_SID
+Content SID: HX9ed4aa0d6fa67f0955d2d8fdbda96c65
+
+Body:
+“VETTA DAILY ACTIVITY REPORT
+Account: {{1}}
+Date: {{2}}
+Activity Summary:
+- Messages Processed: {{3}}
+- Customers Served: {{4}}
+- Security Alerts: {{5}}
+- Payments Verified: {{6}}
+Status: {{7}}
+Next Report: Scheduled for tomorrow morning
+Vetta Monitoring Service – Automatic 24/7.”
+
+Variables:
+{{1}} = Business name
+{{2}} = Date (e.g. November 18, 2025)
+{{3}} = Messages processed
+{{4}} = Customers served
+{{5}} = Security alerts
+{{6}} = Payments verified
+{{7}} = Status text (e.g. "All clear – no suspicious activity")
+
+---------------------------------------------
+PHONE NUMBER RULES
+---------------------------------------------
+All numbers must be formatted automatically to +234…  
+Rule: if number starts with 0 → convert to +234…  
+If starts with 234 → add +  
+If already +234 → keep as is.
+
+---------------------------------------------
+main.py MUST INCLUDE:
+---------------------------------------------
+1. Full Flask app setup
+2. Load all secrets safely
+3. Initialize WhatsAppService
+4. A helper function send_welcome_message()
+5. A helper function send_fraud_alert()
+6. A helper function send_daily_report()
+7. A /register endpoint that:
+    • Accepts JSON
+    • Saves business
+    • Sends welcome template
+    • Returns success JSON
+8. A /test_welcome endpoint
+9. A /test_fraud endpoint
+10. A /test_daily endpoint
+11. Clean logging and error handling
+12. NO sandbox, NO text messages — ONLY template messages using ContentSid + ContentVariables
+
+---------------------------------------------
+NOW PLEASE GENERATE:
+---------------------------------------------
+The complete, correct, production-ready full main.py file based on all the above requirements.
+
+Make it clean, organized, well-commented, and fully functional.
