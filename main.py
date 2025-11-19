@@ -1731,6 +1731,7 @@ def test_template():
         print(f"🔢 Variables: {variables}")
         print(f"{'='*60}\n")
         
+        # Use the unified wrapper (which delegates to the WhatsAppService)
         success = send_template_message(clean_phone, template_sid, variables)
         
         if success:
