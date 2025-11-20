@@ -1,50 +1,74 @@
 {
-  "BIZ_2348062290415_20251118222808": {
+  "BIZ_2348062290415_20251120002249": {
     "business_name": "Test Business",
     "owner_phone": "2348062290415",
-    "owner_email": "toromadef@gmail.com",
-    "whatsapp_lines": [
-      {
-        "phone": "2349029054996",
-        "staff_name": "John - Sales",
-        "approved_accounts": [
-          "UNION BANK - TEST BUSI - 0234567891"
-        ],
-        "status": "active",
-        "added_date": "2025-11-18T22:28:08.558637"
-      }
-    ],
-    "subscription": {
-      "plan": "trial",
-      "status": "trial",
-      "started_at": "2025-11-18T22:28:08.558641",
-      "expiry_date": "2025-12-18"
-    },
-    "created_at": "2025-11-18T22:28:08.558650",
-    "status": "active"
-  },
-  "BIZ_2347053367539_20251119000159": {
-    "business_name": "RonnyBee Ventures",
-    "owner_phone": "2347053367539",
     "owner_email": "toromade@gmail.com",
     "whatsapp_lines": [
       {
         "phone": "2349029054996",
-        "staff_name": "John - Sales",
+        "staff_name": "Ayo_Sales",
         "approved_accounts": [
-          "ZENITH BANK - RONNY BEE - 0456789123"
+          "UNION - TEST BUSI - 0234567891"
         ],
         "status": "active",
-        "added_date": "2025-11-19T00:01:59.422501"
+        "added_date": "2025-11-20T00:22:49.058122"
       }
     ],
     "subscription": {
       "plan": "trial",
       "status": "trial",
-      "started_at": "2025-11-19T00:01:59.422505",
-      "expiry_date": "2025-12-19"
+      "started_at": "2025-11-20T00:22:49.058128",
+      "expiry_date": "2025-12-20"
     },
-    "created_at": "2025-11-19T00:01:59.422513",
+    "created_at": "2025-11-20T00:22:49.058140",
+    "status": "active"
+  },
+  "BIZ_2347053367539_20251120131324": {
+    "business_name": "Agri-Genius Consulting Nig. Ltd",
+    "owner_phone": "2347053367539",
+    "owner_email": "lawgo@gmail.com",
+    "whatsapp_lines": [
+      {
+        "phone": "2348062290415",
+        "staff_name": "Staff",
+        "approved_accounts": [
+          "ROAD 3 AYEGORO, OFF KOLAPO ISHOLA - AGRIGENIUS - 0001234567"
+        ],
+        "status": "active",
+        "added_date": "2025-11-20T13:13:24.284046"
+      }
+    ],
+    "subscription": {
+      "plan": "trial",
+      "status": "trial",
+      "started_at": "2025-11-20T13:13:24.284050",
+      "expiry_date": "2025-12-20"
+    },
+    "created_at": "2025-11-20T13:13:24.284058",
+    "status": "active"
+  },
+  "BIZ_2347038604060_20251120135214": {
+    "business_name": "Ejide Int'l Co",
+    "owner_phone": "2347038604060",
+    "owner_email": "ejide@yahoo.com",
+    "whatsapp_lines": [
+      {
+        "phone": "2348062290415",
+        "staff_name": "Staff",
+        "approved_accounts": [
+          "GLOBUS BANK - EJIDE - 0231456789"
+        ],
+        "status": "active",
+        "added_date": "2025-11-20T13:52:14.715066"
+      }
+    ],
+    "subscription": {
+      "plan": "trial",
+      "status": "trial",
+      "started_at": "2025-11-20T13:52:14.715071",
+      "expiry_date": "2025-12-20"
+    },
+    "created_at": "2025-11-20T13:52:14.715081",
     "status": "active"
   }
 }
